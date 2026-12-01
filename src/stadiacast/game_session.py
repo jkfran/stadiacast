@@ -211,6 +211,23 @@ class GameSession:
         self.log("game_start_requested", key=key, ticket=ticket, display_state=self.ctl.display_state)
         return ticket
 
+    def send_focus_game(self) -> int | None:
+        """DisplayToController #4 focus_game (dispatcher app event 4 FOCUS_GAME).
+
+        A successful StartGame starts the controller's StreamingClient, but the
+        app stays in FOCUS_MENU until it receives focus_game. Without this
+        notification, input keeps arriving on the display-link RPC path at the
+        menu polling rate (YetiMenuPollMs = 50 ms / 20 Hz) instead of the game
+        session path (YetiGamePollMs = 8 ms / 125 Hz).
+        """
+        msg = self.protos.DisplayToController()
+        msg.focus_game.SetInParent()
+        ticket = self.ctl.send_rpc("request", msg, purpose="focus_game")
+        if ticket is None:
+            return None
+        self.log("game_focus_requested", key=self.state.get("key"), ticket=ticket)
+        return ticket
+
     def on_start_game_response(self, ticket: int | None, rpc: dict[str, Any]) -> None:
         g = self.state
         code = rpc.get("code") or 0
@@ -219,6 +236,7 @@ class GameSession:
         if code == 0:
             g["state"] = "game-started"
             self.log("game_started", key=g["key"], ticket=ticket, after_s=waited)
+            self.send_focus_game()
         else:
             g["state"] = "game-start-failed"
             self.log(
