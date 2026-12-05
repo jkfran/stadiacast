@@ -413,11 +413,17 @@ def test_the_focus_is_asked_for_when_the_game_has_started_and_only_with_the_flag
             assert (asked["ticket"], asked["tries"], asked["key"]) == (rec["ticket"], 1, g["key"])
             await asyncio.sleep(0.3)  # answered: nothing is asked again
             assert fc.focus_requests == ["game"]
-            # a new boot starts with the display's focus, and asks again once its game has started
+            fc.send_game_message(gid=1, buttons=A)
+            await wait_for(lambda: _input(rx) == GamepadState(buttons=A))
+            fc.send_gamepad(buttons=0x10)  # the input protocol on the display link has a decoder of its own
+            await wait_for(lambda: single(rx).input.gamepads)
+            # a new boot starts with the display's focus and nothing read, and asks again once its game has started
             fc.close()
             fc = await connect_firmware_flow(rx, game_mode=True, game_framing="raw")
             await asyncio.wait_for(fc.display_ready.wait(), 5)
             assert single(rx).session["game"]["focus"] == "menu" and _input(rx) is None
+            for decoder in (single(rx).game.input, single(rx).input):
+                assert decoder.gamepads == {} and not decoder._read
             assert (await fc.keepalive())["code"] == 0
             await wait_for(lambda: single(rx).session["game"]["focus"] == "game", 8)
             assert fc.focus_requests == ["game"]
@@ -527,6 +533,34 @@ def test_the_focus_is_the_displays_again_when_the_game_session_closes(tmp_path):
 
     asyncio.run(run("answered", True))
     asyncio.run(run("waiting", False))
+
+
+def test_a_message_that_comes_again_with_each_series_is_one_report(tmp_path):
+    """A series holds every message the display has not acknowledged yet. Each is one report
+    however often it comes, and the acknowledgement of a series ends the repeating."""
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path, focus_game=True)
+        try:
+            cs = single(rx)
+            await wait_for(lambda: cs.game.focused)
+            for x in (100, 200, 300):  # before an acknowledgement can come back: 1, 2 and 3 messages
+                fc.send_game_message(gid=1, axis_left_x=x)
+            assert len(fc.game_unacked) == 3
+            events = [await rx.wait_event(5) for _ in range(3)]
+            assert [(ev["via"], ev["axes"]["lx"]) for ev in events] == [("game", x) for x in (100, 200, 300)]
+            assert [ev["axes_changed"] for ev in events[1:]] == [["lx"], ["lx"]]
+            await wait_for(lambda: not fc.game_unacked)
+            assert (cs.game.input.stats["gamepad"], cs.game.input.stats["repeated"]) == (3, 3)
+            assert rx.status()["controllers"]["c0"]["game_input_stats"]["repeated"] == 3
+            fc.send_game_message(gid=1, axis_left_x=400)  # what was acknowledged does not come again
+            assert (await rx.wait_event(5))["axes"]["lx"] == 400
+            assert cs.game.input.stats["repeated"] == 3 and _input(rx) == GamepadState(lx=400)
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("key_given", [False, True])

@@ -50,6 +50,8 @@ def test_console_rendering_of_http_and_input_records():
     assert format_input_event(pad) == (
         "[input] pad0 t=1.500s buttons=0x00000010 press=[4] rel=[] lx=1 ly=2 rx=3 ry=4 lt=5 rt=6 REGISTRATION"
     )
+    who = {"type": "gamepad", "id": 1, "t_us": 2_000_000, "device_presence": True, "device_type": "TYPE_YETI"}
+    assert format_input_event(who) == "[input] pad1 t=2.000s presence=True type=TYPE_YETI"  # names no control
     assert format_input_event({"type": "keyboard_message_v2", "t_us": 0, "data": {"k": 1}}).startswith(
         "[input] keyboard_message_v2 t=0.000s"
     )

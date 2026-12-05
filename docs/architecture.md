@@ -139,7 +139,8 @@ ICE/DTLS endpoint, decodes input on sub-channel `0x66` and drives the rumble mot
 haptics-watchdog refresh. With `--focus-game` it asks for the game's focus once the game has
 started (`send_focus_game`); the request is one datagram, so it is sent again when no answer
 comes within a second, four times in all. It talks to its controller through `ctl.send_rpc`,
-`ctl.mark_input` and `ctl.emit_input_event`.
+`ctl.mark_input` and `ctl.emit_input_event`. Its `InputDecoder` reads each message of a series
+once and keeps every gamepad's state, since a message names only what changed.
 
 **`VirtualGamepads`** (`--gamepad`) belongs to the `Receiver`, which hands it every input event
 it publishes (`publish_event`), from the display link and the game session alike

@@ -191,6 +191,9 @@ class FakeController:
         self.game_framing = game_framing
         self.game_error: str | None = None
         self.game_acks: asyncio.Queue = asyncio.Queue()
+        # The game session's messages the display has not acknowledged yet, oldest first: the
+        # number of the series each first went in, its time in microseconds, the message.
+        self.game_unacked: list[tuple[int, int, object]] = []
         self.game_feedback: list = []  # InputMessageSlim.input_feedback_message_v2 received
         self.game_rpc_in: list[tuple[int, dict]] = []  # (wire id, parsed RpcMessage) on the game session
         self._game_task: asyncio.Task | None = None
@@ -564,6 +567,49 @@ class FakeController:
             raise RuntimeError("game session not connected")
         return self.seq
 
+    def send_game_message(self, *, gid: int = 0, **named) -> int:
+        """A ``GamepadMessage_V2`` on the game session that names only the given fields, in a
+        series with every message the display has not acknowledged yet (``game_unacked``), oldest
+        first. That is how the input comes while a game has the focus: a message says what
+        changed since the one before it, and goes out again with each series until a series it
+        was in is acknowledged (``docs/protocol.md``, the game session). Returns the series' number."""
+        p = self.protos
+        pad = p.InputMessageSeries().messages.add().gamepad_message_v2
+        pad.id = gid
+        for name, value in named.items():
+            setattr(pad, name, value)
+        self.seq += 1
+        newest = self.game_unacked[-1][1] if self.game_unacked else 0
+        self.game_unacked.append((self.seq, max(int(time.monotonic() * 1e6), newest + 1), pad))
+        msg = p.InputProtocolMessage()
+        series = msg.input_message_series
+        series.session_id = self.session_id
+        series.sequence_number = self.seq
+        series.base_timestamp_us = self.game_unacked[0][1]
+        for _, at, unacked in self.game_unacked:
+            slim = series.messages.add()
+            slim.relative_time_us = at - series.base_timestamp_us
+            slim.gamepad_message_v2.CopyFrom(unacked)
+        payload = msg.SerializeToString()
+        ep = self.game_endpoint
+        if self.game_framing == "raw":
+            ok = ep.send_wire(WIRE_ID_RTP, payload)
+        else:
+            ok = ep.send_rtp_wire(payload, payload_type=96, marker=True, extensions=[(3, self.seq.to_bytes(2, "big"))])
+        if not ok:
+            raise RuntimeError("game session not connected")
+        return self.seq
+
+    def send_game_ack(self, number: int) -> bool:
+        """The controller's acknowledgement of one of the display's series on the game session (a
+        rumble): an InputProtocolMessage with the series' number and nothing else."""
+        ack = self.protos.InputProtocolMessage()
+        ack.ack_sequence_number = number
+        payload = ack.SerializeToString()
+        if self.game_framing == "raw":
+            return self.game_endpoint.send_wire(WIRE_ID_RTP, payload)
+        return self.game_endpoint.send_rtp_wire(payload, payload_type=96, marker=True)
+
     def close_game(self) -> None:
         """The game session ends: the DTLS close on its flow, and nothing more there. The display
         link stays up."""
@@ -617,6 +663,7 @@ class FakeController:
             m.ParseFromString(payload)
             if m.HasField("ack_sequence_number"):
                 self.game_acks.put_nowait(m.ack_sequence_number)
+                self.game_unacked = [u for u in self.game_unacked if u[0] > m.ack_sequence_number]
             if m.HasField("input_message_series"):
                 self.game_feedback_seqs.append(m.input_message_series.sequence_number)
             for slim in m.input_message_series.messages:

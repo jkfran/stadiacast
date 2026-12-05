@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- A message on the game session that names no button, stick or trigger is no longer read as a
+  report of a pad at rest: it says who is there, and what the controller holds stays held.
+
 ## [1.4.0] - 2026-11-25
 
 A virtual DualSense controller on Linux, for Steam with several controllers; virtual pads that

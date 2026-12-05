@@ -172,7 +172,7 @@ class GameSession:
         self._init_at = None
         self._feedback_seq = 0
         self.endpoint.clear_remote()
-        self.input.gamepads.clear()
+        self.input.reset()
 
     def status(self) -> dict[str, Any]:
         return {
@@ -413,7 +413,8 @@ class GameSession:
                 code=p.enum(f"{PKG_RPC}.StatusCode", "INVALID_ARGUMENT"),
                 message="Undecodable RtcSdpOffer",
             )
-        # a new game session: its game has not got the focus yet
+        # a new game session: its input builds on nothing, and its game has not got the focus yet
+        self.input.reset()
         self._focus_on_menu()
         ep = self.endpoint
         ep.new_local_credentials(GAME_ICE_UFRAG_LEN, GAME_ICE_PWD_LEN)
@@ -608,6 +609,7 @@ class GameSession:
             framing=framing,
             n=g["input_messages"],
             n_events=len(decoded.get("events", [])),
+            repeated=decoded.get("repeated", 0),
             sequence_number=decoded.get("sequence_number"),
             ack=decoded.get("ack_sequence_number"),
             compressed=decoded.get("compressed", False),

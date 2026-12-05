@@ -300,7 +300,16 @@ Game streaming is a second WebRTC session, and it is the only path to the rumble
    and the held `StartGame` is answered OK on the display link.
 5. **Input** arrives on sub-channel `0x66`, as RTP in WireHeader2 or as the bare
    `InputProtocolMessage` (`--game-framing`, mirrored by default), and is acked with an
-   `InputProtocolMessage {ack_sequence_number}` the same way.
+   `InputProtocolMessage {ack_sequence_number}` the same way: the number is the
+   `sequence_number` of the `InputMessageSeries` it acknowledges, and the controller
+   acknowledges the display's series (the rumble below) like that too. The session's first
+   series, number 1, comes a few milliseconds after `dtls-connected` and holds one message that
+   says who is there: `GamepadMessage_V2 {id: 1, device_presence: true, device_type: TYPE_YETI}`.
+   Whether it also names the buttons and the sticks, as zero, is not known: the logs that show
+   it were written by a decoder that read a field left out as zero. The receiver reads it as
+   it comes: naming no control it is no report, and naming them as zero it is a report of a pad
+   at rest. A message's time is `base_timestamp_us + relative_time_us`, in microseconds of the
+   display's clock as the controller keeps it (§8).
 6. **Rumble.** The display sends `InputProtocolMessage {input_message_series {messages [{
    input_feedback_message_v2 {gamepad_vibration {id, left_motor_speed, right_motor_speed}}}]}}`
    on `0x66`. Levels are absolute (0 to 65535) and held until changed, but the firmware's
@@ -316,6 +325,15 @@ Game streaming is a second WebRTC session, and it is the only path to the rumble
    display link carries the display's own buttons alone (§5). `--focus-game` sends `focus_game`
    when `StartGame` has been answered OK, and again when no answer comes within a second, four
    times in all; `game.focus` in `/_status` is `menu` or `game`.
+8. **Input with the focus** is a stream of changes, sent until it is acknowledged:
+   - A `GamepadMessage_V2` names only the fields that changed since the message before it. A
+     field it leaves out stands as it was, so the receiver keeps each gamepad's state and reads
+     a message into it.
+   - Every `InputMessageSeries` holds again, oldest first, the messages the display has not
+     acknowledged yet, so a message comes in several series. The receiver reads it once and
+     knows it again by its time and its content. Being older than the newest message read does
+     not make a repeat: the times follow the display's clock, and a clock that is corrected can
+     go back.
 
 Requests on the game session's RPC channel (`0xFFFA`, or `0x74`) are answered with an empty OK
 (`--game-rpc-reply`).
@@ -352,6 +370,9 @@ certificate revoked at the CA with reason keyCompromise was accepted exactly lik
 (confirmed on a real controller through boot, autolink, input and rumble). `--clock-pin
 auto|ISO-DATE` serves a chosen time instead of the real one (`auto` is the midpoint of the
 certificate's validity window); `--clock-pin real`, the default, serves the host clock.
+
+The controller stamps the input messages of the game session (§6) with its clock: in live
+runs their times were within a few milliseconds of the receiver's own.
 
 ## 9. The `live` preset
 
@@ -481,7 +502,10 @@ is never sent.
 - The input layout of `ControllerToDisplay` #3 (every button mapped live).
 - The identifiers of §10, the autolinking boot (offer inside `RegisterController`) and the
   display token echoed as the GMsg subscription.
-- The game session flow of §6, the InitializationResponse string limits, the haptics watchdog.
+- The game session flow of §6, the InitializationResponse string limits, the haptics watchdog,
+  what the session's first message says of the controller, the clock of the session's times
+  and the acknowledgement by series number (seen from the controller, for the display's
+  series).
 - Headset audio: Opus over SRTP on the media 5-tuple, gated by `SetAudioMode(mode=2)`, with
   its own SSRC, heard in the jack on a real controller.
 - The microphone: `set_microphone` (#5) and the Opus that follows as SRTP on the media
@@ -509,9 +533,9 @@ is never sent.
 - The input RTP payload type (96) and the ack format (`InputProtocolMessage` with only
   `ack_sequence_number`, sent on our own SSRC).
 - What the game session's RPC requests mean (they are answered with an empty OK).
-- What the game's focus changes (§6, item 7). The two requests and the app events they
-  raise are the firmware's. That the input then comes on the game session every 8 ms, while the
-  display link
+- What the game's focus changes (§6, items 7 and 8). The two requests and the app events they
+  raise are the firmware's. That the input then comes on the game session every 8 ms, as
+  messages that name what changed and are repeated until acknowledged, while the display link
   goes on reporting Stadia, Assistant and Capture, is the account of a contributor who plays
   that way; no capture of it has been made here yet, and `--focus-game` is off by default.
   The button bits and the ranges of a game session's report are read as the display link's

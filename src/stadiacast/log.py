@@ -34,14 +34,19 @@ def format_input_event(ev: dict[str, Any]) -> str:
         )
     t = ev.get("t_us", 0) / 1e6
     if kind == "gamepad":
-        a = ev.get("axes", {})
+        who = (
+            (f" presence={ev['device_presence']}" if "device_presence" in ev else "")
+            + (f" type={ev['device_type']}" if "device_type" in ev else "")
+            + (" REGISTRATION" if "registration_info" in ev else "")
+        )
+        if "axes" not in ev:  # a message that says who is there and names no control
+            return f"[input] pad{ev.get('id')} t={t:.3f}s{who}"
+        a = ev["axes"]
         return (
             f"[input] pad{ev.get('id')} t={t:.3f}s buttons={ev.get('buttons')} "
             f"press={ev.get('pressed')} rel={ev.get('released')} "
             f"lx={a.get('lx')} ly={a.get('ly')} rx={a.get('rx')} ry={a.get('ry')} lt={a.get('lt')} rt={a.get('rt')}"
-            + (f" presence={ev['device_presence']}" if "device_presence" in ev else "")
-            + (f" type={ev['device_type']}" if "device_type" in ev else "")
-            + (" REGISTRATION" if "registration_info" in ev else "")
+            f"{who}"
         )
     return f"[input] {kind} t={t:.3f}s {ev.get('data', '')}"
 

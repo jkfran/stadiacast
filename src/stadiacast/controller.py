@@ -274,6 +274,7 @@ class ControllerSession:
         self._rpc_pending.clear()
         self._rpc_ticket = 0
         self._last_input = None
+        self.input.reset()
         self.latest_input = None  # nothing it held is held any more
         self.session["display"] = _fresh_display_session()
         self._stop_audio()
