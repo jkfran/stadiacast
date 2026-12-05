@@ -29,6 +29,11 @@ PROFILES = ("game-controller-compatible", "sdl-compatible", "generic")
 DEFAULT_PROFILE = PROFILES[0]
 RELEASE_URL = "https://github.com/xsyetopz/OpenJoystickDriver/releases/tag/0.6.0-alpha.1"
 MAX_PENDING = 32
+#: How many reports may wait while a trigger's press and its release are still queued one after
+#: the other. A tap is two of them. With that many waiting, a trigger that goes on changing
+#: between held and let go replaces the newest report instead: it cannot make the pad fall
+#: behind, and no button waits behind it.
+TRIGGER_EDGES_QUEUED = 4
 # OJD plays each frame for at least 8 ms. Pace writes to avoid building a stale
 # queue inside its CLI; our own queue coalesces stick motion, but retains edges.
 FRAME_INTERVAL = 0.01
@@ -92,9 +97,12 @@ def to_ojd_frame(xinput: Mapping[str, int]) -> dict[str, Any]:
     }
 
 
-def edge_key(state: Mapping[str, int]) -> tuple[int, int, int]:
-    """Only stick-only updates may replace a queued report; retain trigger taps too."""
-    return state["wButtons"], state["bLeftTrigger"], state["bRightTrigger"]
+def edge_key(state: Mapping[str, int]) -> tuple[int, bool, bool]:
+    """What has to reach the pad in order: the buttons, and whether each trigger is held at all,
+    so that a tap of either is played. How far a stick is pushed or a held trigger pulled may be
+    replaced in the queue by a newer report: reports can come more often than the feed plays
+    (:data:`FRAME_INTERVAL`), and of those values the newest is the one of use."""
+    return state["wButtons"], state["bLeftTrigger"] > 0, state["bRightTrigger"] > 0
 
 
 class OJDPad:
@@ -159,8 +167,15 @@ class OJDPad:
             if self._closed:
                 raise SetupError("OJD feed is closed")
             state = dict(xinput)
-            if self._pending and edge_key(self._pending[-1]) == edge_key(state):
+            last = self._pending[-1] if self._pending else None
+            if last is not None and edge_key(last) == edge_key(state):
                 self._pending[-1] = state
+            elif (
+                last is not None
+                and last["wButtons"] == state["wButtons"]
+                and len(self._pending) >= TRIGGER_EDGES_QUEUED
+            ):
+                self._pending[-1] = state  # a trigger held or let go, with enough waiting already
             elif len(self._pending) < MAX_PENDING:
                 self._pending.append(state)
             else:

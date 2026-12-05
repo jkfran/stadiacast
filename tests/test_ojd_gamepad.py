@@ -14,7 +14,7 @@ from stadiacast.cli import parse_args
 from stadiacast.config import Config
 from stadiacast.errors import SetupError
 from stadiacast.gamepad import Button, GamepadState
-from stadiacast.ojd_gamepad import MAX_PENDING, OJDPad, find_ojd, to_ojd_frame
+from stadiacast.ojd_gamepad import MAX_PENDING, TRIGGER_EDGES_QUEUED, OJDPad, find_ojd, to_ojd_frame
 from stadiacast.virtual_gamepad import VirtualGamepads
 from tests.helpers import no_log
 
@@ -190,6 +190,37 @@ def test_stick_flood_coalesces_and_button_overflow_fails_explicitly(feed):
             pad.apply(GamepadState(buttons=int(Button.A) if value % 2 == 0 else 0).to_xinput())
         with pytest.raises(SetupError, match="queue is full"):
             pad.apply(GamepadState(buttons=int(Button.B)).to_xinput())
+
+
+def test_a_trigger_that_moves_faster_than_the_feed_plays_is_one_report_to_play(feed):
+    """Reports can come faster than the feed plays them. A trigger on its way coalesces like a
+    stick, and its press and its release are kept in order, so that a tap is played."""
+    pad, _ = feed()
+    with pad._condition:  # prevent the consumer from draining while we simulate a burst
+        pad._pending.clear()
+        for value in range(1, 256):
+            pad.apply(GamepadState(l2=value, rx=value).to_xinput())
+        assert len(pad._pending) == 1 and pad._pending[-1]["bLeftTrigger"] == 255
+        pad.apply(GamepadState(l2=0).to_xinput())  # let go: a tap is its press and its release
+        pad.apply(GamepadState(r2=9).to_xinput())
+        assert [(s["bLeftTrigger"], s["bRightTrigger"]) for s in pad._pending] == [(255, 0), (0, 0), (0, 9)]
+
+
+def test_a_trigger_that_flutters_cannot_make_the_pad_fall_behind(feed):
+    """A trigger that goes on changing between held and let go, faster than the feed plays, would
+    add a report to the queue each time. Past a few waiting its newest report replaces the last:
+    the queue stays short, and a button still goes behind it and is not lost."""
+    pad, _ = feed()
+    with pad._condition:
+        pad._pending.clear()
+        for n in range(10 * MAX_PENDING):
+            pad.apply(GamepadState(r2=n % 2, lx=n).to_xinput())
+        assert len(pad._pending) == TRIGGER_EDGES_QUEUED
+        assert (pad._pending[-1]["bRightTrigger"], pad._pending[-1]["sThumbLX"]) == (1, 10 * MAX_PENDING - 1)
+        pad.apply(GamepadState(buttons=int(Button.B), r2=1).to_xinput())
+        pad.apply(GamepadState(r2=1).to_xinput())  # a press and its release go behind, each on its own
+        assert [s["wButtons"] for s in pad._pending][-3:] == [0, int(Button.B), 0]
+        assert len(pad._pending) == TRIGGER_EDGES_QUEUED + 2
 
 
 def test_rumble_levels_duration_cancellation_and_stop(feed):
