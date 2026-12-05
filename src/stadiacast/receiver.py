@@ -952,8 +952,6 @@ class Receiver:
             if self.events.full():  # nobody is reading: make room for the newest
                 self.events.get_nowait()
             self.events.put_nowait(ev)
-        if self.gamepads is not None:
-            self.gamepads.on_event(ev)
 
     async def wait_event(self, timeout: float = 5.0) -> dict[str, Any]:
         assert self.events is not None

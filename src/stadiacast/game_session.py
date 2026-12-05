@@ -29,6 +29,7 @@ from urllib.parse import parse_qs
 from google.protobuf.message import DecodeError
 
 from stadiacast import signaling
+from stadiacast.gamepad import GamepadState
 from stadiacast.http_server import HttpRequest, HttpResponse
 from stadiacast.input_protocol import InputDecoder
 from stadiacast.log import now_iso
@@ -69,6 +70,9 @@ GAME_FRAMINGS = ("rtp", "raw", "srtp", "unframed")
 #: is asked in all: the request is one datagram, like every RPC of the display link.
 FOCUS_ANSWER_TIMEOUT = 1.0
 FOCUS_TRIES = 4
+#: Seconds the game session may have reported nothing before a display link that reports a
+#: stick, a trigger or a game's button is believed: the input has gone back to it.
+FOCUS_QUIET = 0.5
 
 
 #: Common name of the game endpoint's DTLS certificate (only its fingerprint matters to the controller).
@@ -145,6 +149,7 @@ class GameSession:
         self._init_at: float | None = None  # monotonic time we answered the InitializationRequest
         self._focus_asked: tuple[int, int] | None = None  # the focus_game request not answered yet: ticket, tries
         self._focus_watch: asyncio.TimerHandle | None = None  # asks again when no answer comes
+        self._heard_at = -math.inf  # monotonic time the focus came, or of the game session's latest report since
 
     # ---- lifecycle -----------------------------------------------------------------------
     async def start(self, bind: str, port: int) -> None:
@@ -311,21 +316,48 @@ class GameSession:
             error_message=rpc.get("error_message") or None,
         )
 
-    def _focus_on_game(self, **how: Any) -> None:
+    def _shows_the_focus(self, ev: dict[str, Any]) -> bool:
+        """Whether an input event of the game session says that the game has the focus, for when
+        the controller's OK was lost: a report of something held or moved. A controller whose
+        display has the focus sends no such report here, only the message its game session begins
+        with, which says who is there."""
+        return self.cfg.focus_game and not self.focused and GamepadState.from_event(ev) != GamepadState()
+
+    def on_display_input(self) -> None:
+        """The display link has reported a stick, a trigger or a game's button anew while the game
+        has the focus. With the focus those are the game session's to report. When that session
+        has said nothing for :data:`FOCUS_QUIET`, the input has gone back to the display link, by
+        a game session that ended without its close or a controller that took the focus back:
+        the focus is the display's from that report on, until the game session reports something
+        held or moved."""
+        quiet = time.monotonic() - self._heard_at
+        if self.focused and quiet >= FOCUS_QUIET:
+            self.log("game_focus_lost", key=self.state["key"], quiet_s=round(quiet, 3))
+            self._focus_on_menu(tell=False)
+
+    def _focus_on_game(self, tell: bool = True, **how: Any) -> None:
+        """The game has the focus. ``tell`` the controller's session, unless the report that
+        showed it is on its way there."""
         self._forget_focus()
         if not self.focused:
             self.state["focus"] = "game"
+            self._heard_at = time.monotonic()
             self.log("game_focused", key=self.state["key"], **how)
+            if tell:
+                self.ctl.game_focus_changed()
 
-    def _focus_on_menu(self) -> None:
-        """The game session is over, and the game's focus with it."""
+    def _focus_on_menu(self, tell: bool = True) -> None:
+        """The display has the focus again: the game session is over, or the input has gone back
+        to the display link. ``tell`` the controller's session, unless it is the one that saw it."""
         self._forget_focus()
         if self.focused:
             self.state["focus"] = "menu"
+            if tell:
+                self.ctl.game_focus_changed()
 
     def _on_focus_unanswered(self, ticket: int) -> None:
-        """No answer in :data:`FOCUS_ANSWER_TIMEOUT`: the request is sent again. A game session
-        that ends takes this watch with it."""
+        """No answer in :data:`FOCUS_ANSWER_TIMEOUT`, and no input on the game session either:
+        the request is sent again. A game session that ends takes this watch with it."""
         self._focus_watch = None
         if self._focus_asked is None or self._focus_asked[0] != ticket:
             return
@@ -623,6 +655,10 @@ class GameSession:
 
     def _on_input_event(self, ev: dict[str, Any]) -> None:
         ev["via"] = "game"
+        if self._shows_the_focus(ev):
+            self._focus_on_game(tell=False, input_message=self.state["input_messages"] + 1)
+        if "axes" in ev:
+            self._heard_at = time.monotonic()
         self.ctl.emit_input_event(ev)
 
     # ---- sending on the game session -----------------------------------------------------

@@ -334,6 +334,16 @@ Game streaming is a second WebRTC session, and it is the only path to the rumble
      knows it again by its time and its content. Being older than the newest message read does
      not make a repeat: the times follow the display's clock, and a clock that is corrected can
      go back.
+   - The receiver makes one input of the two links (`ControllerSession._on_report`): the game
+     session's state, a pad at rest until its first report, with Stadia, Assistant and Capture
+     as the display link last reported them. When the game session ends, nothing is held until
+     the display link reports again.
+   - The receiver goes by where the input comes. A report of something held or moved on the
+     game session stands for the controller's OK when that was lost. And a display link has
+     the input again (`game_focus_lost`) when it reports a stick, a trigger or a game's button
+     anew, not as it stated it in its report before, while the game session has been silent
+     for half a second. It keeps the input until the game session reports something held or
+     moved: a focus that ended without a word is not waited on.
 
 Requests on the game session's RPC channel (`0xFFFA`, or `0x74`) are answered with an empty OK
 (`--game-rpc-reply`).

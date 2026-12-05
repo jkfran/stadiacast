@@ -14,6 +14,7 @@ import contextlib
 import math
 import struct
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from google.protobuf.message import DecodeError
@@ -23,7 +24,7 @@ from stadiacast.audio import AudioSender, Source, ffmpeg_path, source_from_spec
 from stadiacast.config import AUDIO_APPLICATIONS
 from stadiacast.errors import SetupError
 from stadiacast.game_session import GameSession
-from stadiacast.gamepad import Button, GamepadState
+from stadiacast.gamepad import DISPLAY_BUTTONS, Button, GamepadState
 from stadiacast.http_server import HttpResponse
 from stadiacast.input_protocol import InputDecoder
 from stadiacast.microphone import MIC_PAYLOAD_TYPE, MicrophoneCapture, capture_path
@@ -164,7 +165,9 @@ class ControllerSession:
         self._rpc_ticket = 0
         self._rpc_pending: dict[int, str] = {}  # tickets of our requests -> purpose
         self._last_input: GamepadState | None = None  # previous ControllerToDisplay #3 report
-        #: This boot's latest gamepad report from either channel, and when it came (monotonic).
+        self._display_before: GamepadState | None = None  # and the one before it
+        self._game_input: GamepadState | None = None  # the game session's latest report
+        #: This boot's input as its latest report left it, and when that came (monotonic).
         self.latest_input: tuple[GamepadState, float] | None = None
         self._audio: AudioSender | None = None  # headset jack, created when a stream starts
         # The stream's settings, kept across starts and stops (a sender only lives while it plays).
@@ -273,7 +276,7 @@ class ControllerSession:
         self._resolved_at = None
         self._rpc_pending.clear()
         self._rpc_ticket = 0
-        self._last_input = None
+        self._last_input = self._display_before = self._game_input = None
         self.input.reset()
         self.latest_input = None  # nothing it held is held any more
         self.session["display"] = _fresh_display_session()
@@ -715,8 +718,10 @@ class ControllerSession:
         that was turned off during the hold stays off until the next press.
 
         Only the display link's own reports come here (``ControllerToDisplay`` #3), whose buttons
-        are mapped. The input protocol's reports, a game session's among them, have a layout
-        nobody has mapped: a microphone is not switched on a guess."""
+        are mapped, and this button is one of those that stay the display link's while a game
+        has the focus (:data:`~stadiacast.gamepad.DISPLAY_BUTTONS`). The input protocol's
+        reports, a game session's among them, have a layout nobody has mapped: a microphone is
+        not switched on a guess."""
         held = bool(state.buttons & Button.ASSISTANT)
         pressed, self._mic_button = held and not self._mic_button, held
         if not self.mic_ptt:
@@ -1330,7 +1335,7 @@ class ControllerSession:
         self.session["display"]["input_rpc"] += 1
         state = GamepadState.from_message3(m)
         ev = state.as_event(self._last_input)
-        self._last_input = state
+        self._display_before, self._last_input = self._last_input, state
         self._set_display_state("input", via="rpc")
         self.emit_input_event(ev)
         self._push_to_talk(state)
@@ -1445,11 +1450,70 @@ class ControllerSession:
 
     # ---- input events --------------------------------------------------------------------
     def emit_input_event(self, ev: dict[str, Any]) -> None:
-        """Log one decoded input event, stamped with this controller, and hand it to the receiver's queue."""
+        """One decoded input event, stamped with this controller: to the log, to the controller's
+        input when it is a gamepad report, and to the receiver's queue."""
         ev["controller"] = self.label
         self.log("input", **ev)
         if "axes" in ev:  # a gamepad report; the game session's other events carry none
-            state = GamepadState.from_event(ev)
-            self.latest_input = (state, time.monotonic())
-            self.rx.live_changed()
+            self._on_report(GamepadState.from_event(ev), from_game=ev.get("via") == "game")
         self.rx.publish_event(ev)
+
+    def _on_report(self, report: GamepadState, from_game: bool) -> None:
+        """One gamepad report, from either link: what it makes of the controller's input goes to
+        ``/_input`` and to the virtual pad.
+
+        The latest report is the input, whichever link it came on. Not while a game has the
+        focus: the sticks, the triggers and a game's buttons are then the game session's, and
+        the display link goes on reporting the buttons that are the display's to act on
+        (:data:`~stadiacast.gamepad.DISPLAY_BUTTONS`), so each is taken from its own link. A
+        display link that reports a game's part anew while the game session is silent has the
+        input again (:meth:`_contradicts_the_focus`, :meth:`GameSession.on_display_input`).
+        """
+        if from_game:
+            self._game_input = report
+        elif self.game.focused and self._contradicts_the_focus(report):
+            self.game.on_display_input()
+            if not self.game.focused:
+                self._game_input = None
+        self._set_input(self._focused_input() if self.game.focused else report)
+
+    def _contradicts_the_focus(self, report: GamepadState) -> bool:
+        """Whether a report of the display link says that a game's part of the input is there again
+        while the game has the focus: a stick, a trigger or a game's button held or moved, and not
+        as the display link stated it in its report before. A display link that goes on stating
+        that part as it was says nothing new of it, whatever button of its own it reports."""
+
+        def games_part(state: GamepadState | None) -> GamepadState:
+            return GamepadState() if state is None else replace(state, buttons=state.buttons & ~DISPLAY_BUTTONS)
+
+        part = games_part(report)
+        return part not in (GamepadState(), games_part(self._display_before))
+
+    def _focused_input(self) -> GamepadState:
+        """The input while a game has the focus: the game session's latest report, a pad at rest
+        until it has sent one, with the display link's own buttons as that link last reported them."""
+        game = self._game_input or GamepadState()
+        display = self._last_input.buttons if self._last_input is not None else 0
+        return replace(game, buttons=(game.buttons & ~DISPLAY_BUTTONS) | (display & DISPLAY_BUTTONS))
+
+    def game_focus_changed(self) -> None:
+        """The game has got the focus by the controller's answer, or lost it with its session:
+        the input is another link's from here on, without a report to say so.
+
+        With the focus it is what :meth:`_focused_input` makes of the two links. Without it the
+        display link's next report is the input again, and until that comes nothing is held: a
+        game session that has ended cannot say that a stick was let go.
+        """
+        if self.game.focused:
+            state = self._focused_input()
+        else:
+            self._game_input = None
+            state = GamepadState()
+        if self.latest_input is not None and self.latest_input[0] != state:
+            self._set_input(state)
+
+    def _set_input(self, state: GamepadState) -> None:
+        self.latest_input = (state, time.monotonic())
+        self.rx.live_changed()
+        if self.rx.gamepads is not None:
+            self.rx.gamepads.on_state(self.label, state)

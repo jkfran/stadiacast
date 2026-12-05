@@ -106,7 +106,8 @@ stadiacast --preset live --dns-upstream 192.168.1.1   # your router: the DNS sin
    display side of the post-DTLS RPC handshake until the controller reaches READY and starts
    reporting input.
 4. **Game session.** On `StartGame` the controller opens a second session for game streaming.
-   That session carries input too, and it is the only path to the controller's rumble motors.
+   That session is the only path to the controller's rumble motors, and it carries the input
+   once the game has the focus (`--focus-game`).
 
 [docs/protocol.md](docs/protocol.md) describes the protocol in detail and
 [docs/architecture.md](docs/architecture.md) how the code is put together.
@@ -165,6 +166,14 @@ In READY the controller reports every change on the display link. The receiver d
 into events with named buttons, stick axes (-32768 to 32767, Y up) and triggers (0 to 255),
 with the button bits in the XInput layout. The full report is in
 [docs/protocol.md](docs/protocol.md#input-report-controllertodisplay-3).
+
+For the display link a controller reads its sticks every 50 ms. `--focus-game` tells it that
+the game has the focus: the sticks, the triggers and a game's buttons then come on the game
+session instead. The option is new and off by default:
+
+```sh
+stadiacast --gamepad vigem --focus-game
+```
 
 ## Headset audio
 

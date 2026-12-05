@@ -193,6 +193,54 @@ def test_input_on_the_game_session_reaches_the_pad(tmp_path) -> None:
     asyncio.run(run())
 
 
+def test_with_the_games_focus_the_pad_has_what_each_link_says(tmp_path) -> None:
+    """``--focus-game``: the pad gets the sticks, the triggers and a game's buttons from the game
+    session, a frame for a message however often its series repeat it, and the Stadia button from
+    the display link, which goes on reporting it. When the game session ends the pad lets go."""
+
+    async def run() -> None:
+        rx = _with_fake_pads(
+            make_receiver(
+                tmp_path,
+                display_rpc_delay=0.05,
+                display_rpc_interval=0.1,
+                start_game="auto",
+                start_game_delay=0.05,
+                focus_game=True,
+            )
+        )
+        await rx.start()
+        fc = await connect_firmware_flow(rx, game_mode=True, game_framing="raw")
+        try:
+            await asyncio.wait_for(fc.display_ready.wait(), 5)
+            await fc.keepalive()
+            await wait_for(lambda: single(rx).game.focused, 8)
+            (pad,) = _FakePad.created
+            assert not pad.applied  # the focus alone changes nothing a pad at rest shows
+            fc.send_game_message(gid=1, axis_left_x=20000, axis_left_y=-20000)
+            fc.send_game_message(gid=1, buttons=int(Button.A))  # its series holds the stick's message again
+            fc.send_game_message(gid=1, trigger_right=64)
+            await wait_for(lambda: len(pad.applied) >= 3)
+            x = pad.applied[-1]
+            assert (x["wButtons"], x["bRightTrigger"]) == (int(Button.A), 64)
+            assert x["sThumbLX"] > 0 and x["sThumbLY"] < 0  # the stick stands though only the first message named it
+            assert fc.send_input_rpc(buttons=int(Button.STADIA))  # the display link: Stadia, and sticks at rest
+            await wait_for(lambda: len(pad.applied) >= 4)
+            x = pad.applied[-1]
+            assert x["wButtons"] == int(Button.A) | 0x0400 and x["sThumbLX"] > 0 and x["bRightTrigger"] == 64
+            await asyncio.sleep(0.2)
+            assert len(pad.applied) == 4 == rx.status()["gamepads"]["c0"]["frames"]
+            fc.close_game()
+            await wait_for(lambda: len(pad.applied) >= 5)
+            x = pad.applied[-1]
+            assert (x["wButtons"], x["sThumbLX"], x["sThumbLY"], x["bRightTrigger"]) == (0, 0, 0, 0)
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
 def test_a_failed_pad_shows_its_error_and_is_retried_after_a_reboot(tmp_path) -> None:
     """A pad ViGEm refuses stays refused for that boot (not retried on every report) and says why in
     ``/_status``; the controller's reboot forgets the failure, and its next boot gets a pad."""
@@ -367,9 +415,9 @@ def test_brief_tap_survives_async_pad_creation(tmp_path) -> None:
         rx = _with_fake_pads(make_receiver(tmp_path), delayed)
         pads = rx.gamepads
         try:
-            pads.on_event({"controller": "c0", **GamepadState(buttons=int(Button.A)).as_event(None)})
+            pads.on_state("c0", GamepadState(buttons=int(Button.A)))
             await wait_for(started.is_set)
-            pads.on_event({"controller": "c0", **GamepadState().as_event(None)})
+            pads.on_state("c0", GamepadState())
             finish.set()
             await wait_for(lambda: _FakePad.created and len(_FakePad.created[0].applied) == 2)
             assert [x["wButtons"] for x in _FakePad.created[0].applied] == [int(Button.A), 0]
@@ -393,7 +441,7 @@ def test_shutdown_during_creation_reaps_the_late_pad(tmp_path) -> None:
 
         rx = _with_fake_pads(make_receiver(tmp_path), delayed)
         pads = rx.gamepads
-        pads.on_event({"controller": "c0", **GamepadState().as_event(None)})
+        pads.on_state("c0", GamepadState())
         await wait_for(started.is_set)
         pads.close()
         finish.set()
@@ -426,10 +474,10 @@ def test_a_pad_that_is_ready_after_its_controller_left_is_closed(tmp_path) -> No
         rx = _with_fake_pads(make_receiver(tmp_path), delayed)
         pads = rx.gamepads
         try:
-            pads.on_event({"controller": "c0", **GamepadState(buttons=int(Button.A)).as_event(None)})
+            pads.on_state("c0", GamepadState(buttons=int(Button.A)))
             await wait_for(started.is_set)
             pads.release("c0")
-            pads.on_event({"controller": "c0", **GamepadState(buttons=int(Button.B)).as_event(None)})
+            pads.on_state("c0", GamepadState(buttons=int(Button.B)))
             finish.set()
             await wait_for(lambda: len(_FakePad.created) == 2 and _FakePad.created[1].applied)
             assert _FakePad.created[0].closed and not _FakePad.created[0].applied
@@ -499,7 +547,7 @@ def test_a_controller_that_left_before_its_pad_was_started_gets_none(tmp_path) -
         rx = _with_fake_pads(make_receiver(tmp_path), _FakePad)
         pads = rx.gamepads
         try:
-            pads.on_event({"controller": "c0", **GamepadState(buttons=int(Button.A)).as_event(None)})
+            pads.on_state("c0", GamepadState(buttons=int(Button.A)))
             pads.release("c0")  # same turn: the task has not started
             await pads.wait_closed()
             await pads.wait_closed()  # the close of what was built, if anything was
@@ -529,10 +577,10 @@ def test_input_that_waits_behind_a_failed_creation_of_the_boot_before_gets_its_p
         rx = _with_fake_pads(make_receiver(tmp_path), fails_once)
         pads = rx.gamepads
         try:
-            pads.on_event({"controller": "c0", **GamepadState(buttons=int(Button.A)).as_event(None)})
+            pads.on_state("c0", GamepadState(buttons=int(Button.A)))
             await wait_for(started.is_set)
             pads.release("c0")
-            pads.on_event({"controller": "c0", **GamepadState(buttons=int(Button.B)).as_event(None)})
+            pads.on_state("c0", GamepadState(buttons=int(Button.B)))
             finish.set()
             await wait_for(lambda: _FakePad.created and _FakePad.created[0].applied)
             assert attempts == ["c0", "c0"] and rx.log.counts.get("gamepad_failed", 0) == 0
@@ -559,11 +607,11 @@ def test_a_report_the_driver_refuses_costs_that_report_and_not_the_pad(tmp_path)
         rx = _with_fake_pads(make_receiver(tmp_path), RefusesOnce)
         pads = rx.gamepads
         try:
-            pads.on_event({"controller": "c0", **GamepadState().as_event(None)})
+            pads.on_state("c0", GamepadState())
             await wait_for(lambda: _FakePad.created and _FakePad.created[0].applied)
             with pytest.raises(RuntimeError, match="NOT_PLUGGED_IN"):
-                pads.on_event({"controller": "c0", **GamepadState(buttons=int(Button.A)).as_event(None)})
-            pads.on_event({"controller": "c0", **GamepadState(buttons=int(Button.B)).as_event(None)})
+                pads.on_state("c0", GamepadState(buttons=int(Button.A)))
+            pads.on_state("c0", GamepadState(buttons=int(Button.B)))
             (pad,) = _FakePad.created
             assert not pad.closed and pad.applied[-1]["wButtons"] == int(Button.B)
             assert pads.status() == {"c0": {"slot": 0, "frames": 2, "rumbles": 0}}
@@ -583,7 +631,7 @@ def test_async_backend_error_is_visible_without_another_input_report(tmp_path) -
         rx = _with_fake_pads(make_receiver(tmp_path), FalliblePad)
         pads = rx.gamepads
         try:
-            pads.on_event({"controller": "c0", **GamepadState().as_event(None)})
+            pads.on_state("c0", GamepadState())
             await wait_for(lambda: _FakePad.created and _FakePad.created[0].applied)
             pad = _FakePad.created[0]
             pad.fail("OJD service stopped")
@@ -615,8 +663,8 @@ def test_more_changes_than_are_kept_while_a_pad_is_created_end_in_the_newest_sta
         try:
             for i in range(2 * PENDING_TRANSITIONS + 1):  # A hammered, and still down at the end
                 buttons = int(Button.A) if i % 2 == 0 else 0
-                pads.on_event({"controller": "c0", **GamepadState(buttons=buttons).as_event(None)})
-            pads.on_event({"controller": "c0", **GamepadState(buttons=int(Button.B)).as_event(None)})
+                pads.on_state("c0", GamepadState(buttons=buttons))
+            pads.on_state("c0", GamepadState(buttons=int(Button.B)))
             await wait_for(started.is_set)
             finish.set()
             await wait_for(lambda: _FakePad.created and _FakePad.created[0].applied)
@@ -689,7 +737,7 @@ def test_a_pad_whose_close_waits_is_closed_off_the_event_loop(tmp_path) -> None:
         pads = rx.gamepads
         try:
             for label in ("c0", "c1"):
-                pads.on_event({"controller": label, **GamepadState().as_event(None)})
+                pads.on_state(label, GamepadState())
             await wait_for(lambda: len(_FakePad.created) == 2 and all(p.applied for p in _FakePad.created))
             first = next(p for p in _FakePad.created if p.label == "c0")
             pads.release("c0")  # the controller went away: this returns while the close still waits

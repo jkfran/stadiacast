@@ -166,12 +166,12 @@ decoded protobufs) to the console too.
 per controller the state of its link (`display_state`, `ready` or `input` once it is up), its
 `ip`, the seconds since it was last heard from (`last_seen_s`), `battery_percent`, `headset`,
 `microphone` (whether it was asked for its microphone), its virtual `gamepad`, and `input`, the
-latest report: the buttons held by name (`held`), the sticks (`lx`, `ly`, `rx`, `ry`, -32768 to
-32767, up is positive) and the triggers (`l2`, `r2`, 0 to 255). `GET /_events` sends the same
-document as server-sent events (`event: input`): one at once, one whenever something in it
-changes, and one every 2 s otherwise. A program that follows the controllers reads this stream
-instead of asking again and again, since every request is a record in the log. Eight streams
-can be open at a time.
+input as the latest report left it: the buttons held by name (`held`), the sticks (`lx`, `ly`,
+`rx`, `ry`, -32768 to 32767, up is positive) and the triggers (`l2`, `r2`, 0 to 255).
+`GET /_events` sends the same document as server-sent events (`event: input`): one at once,
+one whenever something in it changes, and one every 2 s otherwise. A program that follows the
+controllers reads this stream instead of asking again and again, since every request is a
+record in the log. Eight streams can be open at a time.
 
 ```sh
 curl -s http://192.168.2.1/_input | jq '.controllers | map_values(.input.held)'
@@ -254,6 +254,7 @@ Events worth knowing when something does not work:
 | `game_start_failed` | the controller refused `StartGame` (it was not in BROWSE) |
 | `game_focused` | `--focus-game`: the game has the focus and the controller's input comes on the game session; `game.focus` in `/_status` is then `game` |
 | `game_focus_failed`, `game_focus_unanswered` | the controller answered the request for the focus with an error (`code`), or not within a second (with `again` it was sent once more, four times in all); the input stays on the display link |
+| `game_focus_lost` | the display link reported a stick, a trigger or a game's button anew while the game session had been silent for half a second: the input is the display link's again, until the game session reports something held or moved |
 | `rumble_refresh_failed` | the game session dropped while a rumble was held |
 | `audio_start_failed` | the `--audio-source` stream could not start (`spec` is the source, `error` says why): no ffmpeg with libopus on `PATH`, or the source was refused |
 | `audio_source_invalid` | the `--audio-source` spelling is wrong, or the capture it names cannot be set up on this machine (no loopback device, missing extra) |

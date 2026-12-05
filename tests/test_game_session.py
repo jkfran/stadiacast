@@ -481,6 +481,71 @@ def test_a_controller_that_never_answers_is_asked_a_few_times_and_no_more(tmp_pa
     asyncio.run(run())
 
 
+def test_input_on_the_game_session_answers_for_an_ok_that_was_lost(tmp_path, monkeypatch):
+    """A controller that heard the request reports on the game session whether or not its OK
+    arrives: the first report there of something held or moved is taken for the answer, and
+    nothing is asked again. What a game session sends without the focus is no such report: the
+    message that says who is there, and a pad at rest. The report that shows the focus is the
+    input from the start: a stick that was held on the display link is not let go on the way."""
+    monkeypatch.setattr(game_session, "FOCUS_ANSWER_TIMEOUT", 0.2)
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path, lambda fc: setattr(fc, "focus_lose_answers", 99), focus_game=True)
+        try:
+            cs = single(rx)
+            g = cs.session["game"]
+            await wait_for(lambda: fc.focus_requests)  # heard: the game has the focus, and no OK will come
+            fc.send_game_message(gid=1, device_presence=True, device_type=2)
+            fc.send_game_input(gid=1)
+            await wait_for(lambda: g["input_messages"] == 2)
+            assert g["focus"] == "menu" and rx.log.counts.get("game_focused", 0) == 0
+            assert fc.send_input_rpc(lx=30000)
+            await wait_for(lambda: _input(rx) == GamepadState(lx=30000))
+            states: list[GamepadState] = []
+            set_input = cs._set_input
+            cs._set_input = lambda state: (states.append(state), set_input(state))[1]
+            fc.send_game_message(gid=1, axis_left_x=30000, buttons=A)
+            await wait_for(lambda: g["focus"] == "game")
+            focused = next(r for r in rx.log.records if r["event"] == "game_focused")
+            assert focused.get("ticket") is None and focused["input_message"] == 3
+            assert states == [GamepadState(buttons=A, lx=30000)]
+            sent = _focus_requests_sent(rx)
+            await asyncio.sleep(0.5)  # past the time another request would have gone out
+            assert _focus_requests_sent(rx) == sent and cs.game._focus_asked is None
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
+def test_input_on_the_game_session_outweighs_a_request_that_was_refused(tmp_path, monkeypatch):
+    """The first request is heard and its OK lost, the second is refused, as by a controller
+    that will not be told twice. Whatever the refusal meant, the controller's input on the game
+    session says where the focus is."""
+    monkeypatch.setattr(game_session, "FOCUS_ANSWER_TIMEOUT", 0.1)
+
+    def lose_the_ok_and_refuse_the_rest(fc):
+        fc.focus_lose_answers, fc.focus_refuse_again = 1, 9
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path, lose_the_ok_and_refuse_the_rest, focus_game=True)
+        try:
+            g = single(rx).session["game"]
+            await wait_for(lambda: rx.log.counts.get("game_focus_failed", 0) == 1)
+            await asyncio.sleep(0.3)
+            assert g["focus"] == "menu" and _focus_requests_sent(rx) == 2  # refused: not asked a third time
+            assert fc.focus_requests == ["game", "game"] and fc.focus == "game"
+            fc.send_game_message(gid=1, axis_left_x=-700)
+            await wait_for(lambda: g["focus"] == "game")
+            assert _input(rx) == GamepadState(lx=-700)
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
 def test_a_focus_that_is_refused_is_not_asked_for_again(tmp_path, monkeypatch):
     monkeypatch.setattr(game_session, "FOCUS_ANSWER_TIMEOUT", 0.1)
 
@@ -535,6 +600,71 @@ def test_the_focus_is_the_displays_again_when_the_game_session_closes(tmp_path):
     asyncio.run(run("waiting", False))
 
 
+def test_with_the_focus_each_link_says_its_own_part_of_the_input(tmp_path, monkeypatch):
+    """While a game has the focus the sticks, the triggers and a game's buttons are the game
+    session's, whose messages name what changed. The display link goes on reporting, and of what
+    it says only the display's own buttons are the input."""
+    monkeypatch.setattr(game_session, "FOCUS_QUIET", 60)  # however long the steps of this test take
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path, focus_game=True)
+        try:
+            g = single(rx).session["game"]
+            await wait_for(lambda: g["focus"] == "game")
+            fc.send_game_message(gid=1, device_presence=True, device_type=2)  # who is there: no report
+            await wait_for(lambda: g["input_messages"] == 1)
+            assert _input(rx) is None
+            assert fc.send_input_rpc(buttons=B, lx=1000, lt=9)  # not the display link's to say any more
+            await wait_for(lambda: _input(rx) is not None)
+            assert _input(rx) == GamepadState()
+            fc.send_game_message(gid=1, axis_left_x=20000, trigger_right=200)
+            await wait_for(lambda: _input(rx) == GamepadState(lx=20000, r2=200))
+            fc.send_game_message(gid=1, buttons=A | STADIA)  # the buttons alone: the stick stands
+            await wait_for(lambda: _input(rx) == GamepadState(buttons=A, lx=20000, r2=200))
+            assert fc.send_input_rpc(buttons=STADIA | B, ly=-5)  # Stadia is the display link's to say
+            await wait_for(lambda: _input(rx) == GamepadState(buttons=A | STADIA, lx=20000, r2=200))
+            fc.send_game_message(gid=1, axis_left_x=0)
+            await wait_for(lambda: _input(rx) == GamepadState(buttons=A | STADIA, r2=200))
+            assert fc.send_input_rpc(buttons=0)
+            await wait_for(lambda: _input(rx) == GamepadState(buttons=A, r2=200))
+            live = rx.live_state()["controllers"]["c0"]["input"]
+            assert (live["held"], live["lx"], live["r2"]) == (["a"], 0, 200)
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
+def test_the_input_changes_hands_with_the_focus(tmp_path):
+    """The moment a game gets the focus the input is its session's: a pad at rest until that says
+    otherwise, whatever the display link last said of a stick. When the game session ends nothing
+    is held until the display link reports again: a session that is gone cannot say that a stick
+    was let go."""
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path)  # without the flag: the focus moves when the test asks
+        try:
+            cs = single(rx)
+            assert fc.send_input_rpc(buttons=A | STADIA, lx=30000)
+            await wait_for(lambda: _input(rx) == GamepadState(buttons=A | STADIA, lx=30000))
+            assert cs.game.send_focus_game() is not None
+            await wait_for(lambda: cs.game.focused)
+            assert _input(rx) == GamepadState(buttons=STADIA)
+            fc.send_game_message(gid=1, axis_right_y=-9, buttons=B)
+            await wait_for(lambda: _input(rx) == GamepadState(buttons=B | STADIA, ry=-9))
+            fc.close_game()
+            await wait_for(lambda: cs.session["game"]["state"] == "game-closed")
+            assert not cs.game.focused and _input(rx) == GamepadState()
+            assert fc.send_input_rpc(buttons=X, lx=5)
+            await wait_for(lambda: _input(rx) == GamepadState(buttons=X, lx=5))
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
 def test_a_message_that_comes_again_with_each_series_is_one_report(tmp_path):
     """A series holds every message the display has not acknowledged yet. Each is one report
     however often it comes, and the acknowledgement of a series ends the repeating."""
@@ -556,6 +686,89 @@ def test_a_message_that_comes_again_with_each_series_is_one_report(tmp_path):
             fc.send_game_message(gid=1, axis_left_x=400)  # what was acknowledged does not come again
             assert (await rx.wait_event(5))["axes"]["lx"] == 400
             assert cs.game.input.stats["repeated"] == 3 and _input(rx) == GamepadState(lx=400)
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
+def test_the_display_link_has_the_input_again_when_it_reports_it_and_the_game_session_is_silent(tmp_path):
+    """A game's focus can end without a word: its session gone without the close, a controller
+    that took the focus back. A stick then shows on the display link while the game session
+    says nothing, and the receiver goes by what it is sent. Not by a report that crosses one of
+    the game session's, nor by the display's own buttons, nor by a game's part that the display
+    link states as it did before: none of those says anything new."""
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path, focus_game=True)
+        try:
+            cs = single(rx)
+            g, display = cs.session["game"], cs.session["display"]
+
+            async def reported(n: int) -> None:
+                await wait_for(lambda: display["input_rpc"] == n)
+
+            await wait_for(lambda: cs.game.focused)
+            await asyncio.sleep(game_session.FOCUS_QUIET + 0.1)  # the focus is not new any more
+            fc.send_game_message(gid=1, axis_left_x=500)
+            await wait_for(lambda: _input(rx) == GamepadState(lx=500))
+            assert fc.send_input_rpc(buttons=B, lx=-9)  # the game session was heard a moment ago
+            await reported(1)
+            assert cs.game.focused and _input(rx) == GamepadState(lx=500)
+            await asyncio.sleep(game_session.FOCUS_QUIET + 0.1)
+            assert fc.send_input_rpc(buttons=B | STADIA, lx=-9)  # a game's part as it was stated before
+            await reported(2)
+            assert cs.game.focused and _input(rx) == GamepadState(buttons=STADIA, lx=500)
+            assert fc.send_input_rpc(buttons=B, lx=-9)  # and the display's own button let go
+            await reported(3)
+            assert cs.game.focused and _input(rx) == GamepadState(lx=500)
+            states: list[GamepadState] = []
+            set_input = cs._set_input
+            cs._set_input = lambda state: (states.append(state), set_input(state))[1]
+            assert fc.send_input_rpc(buttons=X | STADIA, lx=7)  # a game's button and a stick, not as before
+            await wait_for(lambda: not cs.game.focused)
+            assert g["focus"] == "menu" and cs._game_input is None
+            assert states == [GamepadState(buttons=X | STADIA, lx=7)]  # that report, and nothing before it
+            lost = [r for r in rx.log.records if r["event"] == "game_focus_lost"]
+            assert len(lost) == 1 and lost[0]["quiet_s"] >= game_session.FOCUS_QUIET
+            fc.send_game_message(gid=1, axis_left_x=700, buttons=A)  # the game session reports: it has the focus
+            await wait_for(lambda: cs.game.focused)
+            assert _input(rx) == GamepadState(buttons=A | STADIA, lx=700)
+            # a button that the game session held when it went silent is the display link's to let go
+            await asyncio.sleep(game_session.FOCUS_QUIET + 0.1)
+            assert fc.send_input_rpc(buttons=A, lx=700)
+            await wait_for(lambda: not cs.game.focused)
+            assert _input(rx) == GamepadState(buttons=A, lx=700)
+            assert fc.send_input_rpc()
+            await wait_for(lambda: _input(rx) == GamepadState())
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
+def test_a_new_game_session_builds_on_nothing(tmp_path):
+    """A game that is started again has a session of its own: what the last one's input was is
+    forgotten with it, the focus too, and it is asked for anew when the game has started."""
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path, focus_game=True)
+        try:
+            cs = single(rx)
+            await wait_for(lambda: cs.game.focused)
+            fc.send_game_message(gid=1, axis_left_x=20000, buttons=A)
+            await wait_for(lambda: _input(rx) == GamepadState(buttons=A, lx=20000))
+            fc.app_state = "browse"  # the game has stopped: the app takes a StartGame again
+            fc.game_unacked.clear()
+            assert cs.game.send_start_game() is not None
+            await wait_for(lambda: cs.session["game"]["init_answered"] == 2)
+            assert cs.game.input.gamepads == {} and _input(rx) == GamepadState()
+            await wait_for(lambda: fc.focus_requests == ["game", "game"] and cs.game.focused, 8)
+            assert _input(rx) == GamepadState()  # the focus of a session that has reported nothing
+            fc.send_game_message(gid=1, axis_left_y=3)  # names the one stick: the rest is at rest
+            await wait_for(lambda: _input(rx) == GamepadState(ly=3))
         finally:
             fc.close()
             await rx.stop()

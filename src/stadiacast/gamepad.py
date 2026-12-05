@@ -49,6 +49,9 @@ class Button(enum.IntFlag):
 
 
 BUTTON_NAMES: dict[int, str] = {b.value.bit_length() - 1: str(b.name).lower() for b in Button}  # bit -> name
+#: The buttons that stay the display link's to report while a game has the focus
+#: (``docs/protocol.md``, the game session): the ones the display acts on, whatever game runs.
+DISPLAY_BUTTONS = int(Button.STADIA | Button.ASSISTANT | Button.CAPTURE)
 
 STICK_MIN, STICK_MAX = -32768, 32767
 TRIGGER_MAX = 255

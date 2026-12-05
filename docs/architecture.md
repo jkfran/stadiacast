@@ -78,7 +78,10 @@ ends the connection: the `/_events` streams are the one use.
 (`register`, `discover`), the GMsg queue and long poll (`queue_gmsg`, `gmsg_poll`), the
 signaling answer, the display-link endpoint and its callbacks, the post-DTLS RPC state machine
 (`_display_rpc_loop`, `_on_rpc`, `_answer_request`) and the input events. Its `session` dict is
-what `/_status` publishes; the `display` sub-dict is reset on every new boot. With
+what `/_status` publishes; the `display` sub-dict is reset on every new boot. It makes one input
+of the reports of its two links (`_on_report`): the latest report, or, while a game has the
+focus, the game session's sticks, triggers and buttons with the display link's own buttons
+(protocol.md §6). That state is `/_input`'s and the virtual pad's. With
 `--audio-source` it also owns an `AudioSender` (`audio.py`): started once the display link is
 READY, it paces Opus frames onto the display link's media pair under the stream's own SSRC. The
 session keeps the stream's gain and libopus application across starts, since a sender only
@@ -137,19 +140,22 @@ link's own reports alone, the ones whose buttons are mapped.
 `InitializationRequest` the controller proxies through the display link, runs the second
 ICE/DTLS endpoint, decodes input on sub-channel `0x66` and drives the rumble motors with the
 haptics-watchdog refresh. With `--focus-game` it asks for the game's focus once the game has
-started (`send_focus_game`); the request is one datagram, so it is sent again when no answer
-comes within a second, four times in all. It talks to its controller through `ctl.send_rpc`,
-`ctl.mark_input` and `ctl.emit_input_event`. Its `InputDecoder` reads each message of a series
+started (`send_focus_game`); the request is one datagram, so it is sent again when neither an
+answer nor input on the game session comes within a second, four times in all. It talks to its
+controller through `ctl.send_rpc`, `ctl.mark_input`, `ctl.emit_input_event` and
+`ctl.game_focus_changed`, and hears from it when the display link reports a stick, a trigger or
+a game's button anew while the game has the focus (`on_display_input`): with the game session
+silent, the input is the display link's again. Its `InputDecoder` reads each message of a series
 once and keeps every gamepad's state, since a message names only what changed.
 
-**`VirtualGamepads`** (`--gamepad`) belongs to the `Receiver`, which hands it every input event
-it publishes (`publish_event`), from the display link and the game session alike
-(`GamepadState.from_event` reads both shapes). A pad lives for one boot of its controller: it
-is created in a worker thread when the display link is READY, so that it is there before the
-first press (a ViGEm pad takes about three seconds to make), and closed when the controller
-reboots or goes away, which is also when a pad that could not be created is tried again. Input
-that arrives while a pad is being made is kept and played into it. The motor levels a game
-sets go to that controller's `GameSession`.
+**`VirtualGamepads`** (`--gamepad`) belongs to the `Receiver`. Each `ControllerSession` hands
+it the controller's input as it stands at every report (`on_state`), whichever link the report
+came on (`GamepadState.from_event` reads both shapes). A pad lives for one boot of its
+controller: it is created in a worker thread when the display link is READY, so that it is
+there before the first press (a ViGEm pad takes about three seconds to make), and closed when
+the controller reboots or goes away, which is also when a pad that could not be created is
+tried again. Input that arrives while a pad is being made is kept and played into it. The
+motor levels a game sets go to that controller's `GameSession`.
 
 The macOS pad (`ojd_gamepad.py`, `--gamepad ojd`) is a process: `ojd virtual feed`, the command
 line of the OpenJoystickDriver app, which holds the entitlement a virtual HID device needs. Each
@@ -309,7 +315,7 @@ real controller the receiver runs with `--preset live` on ports 53/80/123/443, w
 | a new boot-time endpoint | `Receiver._route` and a handler next to `_omaha` / `_clearcut` |
 | a new display RPC the controller sends | `ControllerSession._answer_request` |
 | a new message on the game session | `GameSession._on_app_data` / `_on_rpc` |
-| an output for the decoded input | consume `Receiver.wait_event()` / `publish_event()` events; `virtual_gamepad.py` is one |
+| an output for the controller's input | take the state from `ControllerSession._set_input`, as `VirtualGamepads.on_state` does; the single events are `Receiver.wait_event()`'s |
 | a new audio capture | a `CaptureDevice` and `BlockCapture` pair (`capture.py`; `loopback.py` is one), chosen in `Source.device` (`audio.py`) |
 | another way to make the microphone a device | an `Output` (`micdevice.py`), chosen in `open_output` |
 | a new helper process | a module under `helpers/` with a `main(argv)`, named in `HELPERS` (`helpers/__init__.py`), started by `Receiver._spawn_helper` |

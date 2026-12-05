@@ -1,11 +1,11 @@
 """A virtual gamepad per controller (Windows ViGEmBus, macOS OpenJoystickDriver, Linux uinput or uhid).
 
 ``--gamepad vigem`` creates one ViGEm pad per controller through ``vgamepad`` (the ``gamepad``
-extra, over the ViGEmBus driver), feeds every decoded input report to it as XInput fields, and
+extra, over the ViGEmBus driver), feeds the controller's input to it as XInput fields, and
 forwards the game's rumble back to the controller through the game session, which the flag
-switches on once the link is READY (rumble has no other path). The reports come from the
-display link and, once a game runs, from the game session; both read into the same
-:class:`~stadiacast.gamepad.GamepadState`. Two controllers are XInput players 1 and 2, each fed
+switches on once the link is READY (rumble has no other path). The input is the
+:class:`~stadiacast.gamepad.GamepadState` the controller's session makes of its reports, the
+display link's and the game session's. Two controllers are XInput players 1 and 2, each fed
 only by its own reports.
 
 A pad is there for as long as its controller is: it is made when the controller's link is READY
@@ -357,17 +357,14 @@ class VirtualGamepads:
             self._create(label, self._generation.get(label, 0), self._closing_of.get(label))
         )
 
-    def on_event(self, ev: dict[str, Any]) -> None:
-        """One decoded input event from the receiver: apply it to that controller's pad.
+    def on_state(self, label: str, state: GamepadState) -> None:
+        """A controller's input as it stands now: apply it to that controller's pad.
 
-        Both channels feed it: the display link, and the game session once a game runs (which
-        ``--gamepad`` starts, so in a game this is where the input comes from). Only gamepad
-        reports carry ``axes``; the game session's keyboard, mouse and feedback events do not.
+        The controller's session hands it over at every report, from the display link or from
+        the game session, as the one state the two of them make.
         """
-        label = str(ev.get("controller") or "")
-        if self._closed or not label or label in self._failed or "axes" not in ev:
+        if self._closed or not label or label in self._failed:
             return
-        state = GamepadState.from_event(ev)
         pad = self._pads.get(label)
         if pad is None:
             pending = self._pending.setdefault(label, deque())
