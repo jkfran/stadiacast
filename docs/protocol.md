@@ -321,10 +321,10 @@ Game streaming is a second WebRTC session, and it is the only path to the rumble
    it reads a stick every 50 ms. Two requests with an empty message move the input:
    **`focus_game`** (`DisplayToController` #4, the app's FOCUS_GAME event) and **`focus_menu`**
    (#3, FOCUS_MENU). After `focus_game` the controller reports its controls on the game
-   session, every 8 ms by the account of a contributor who plays that way (§12), and the
-   display link carries the display's own buttons alone (§5). `--focus-game` sends `focus_game`
-   when `StartGame` has been answered OK, and again when no answer comes within a second, four
-   times in all; `game.focus` in `/_status` is `menu` or `game`.
+   session, every 8 ms by a contributor's account (§12), and the display link carries the
+   display's own buttons alone (§5). `--focus-game` sends `focus_game` when `StartGame` has
+   been answered OK, and again when no answer comes within a second, four times in all;
+   `game.focus` in `/_status` is `menu` or `game`.
 8. **Input with the focus** is a stream of changes, sent until it is acknowledged:
    - A `GamepadMessage_V2` names only the fields that changed since the message before it. A
      field it leaves out stands as it was, so the receiver keeps each gamepad's state and reads
@@ -546,9 +546,12 @@ is never sent.
 - What the game's focus changes (§6, items 7 and 8). The two requests and the app events they
   raise are the firmware's. That the input then comes on the game session every 8 ms, as
   messages that name what changed and are repeated until acknowledged, while the display link
-  goes on reporting Stadia, Assistant and Capture, is the account of a contributor who plays
-  that way; no capture of it has been made here yet, and `--focus-game` is off by default.
-  The button bits and the ranges of a game session's report are read as the display link's
-  (§5).
+  goes on reporting Stadia, Assistant and Capture, is the account of a contributor. He has
+  played that way with this receiver, on a controller whose firmware he had changed to report
+  more often: it answered `focus_game` OK within a few milliseconds, and in several minutes of
+  a game its sticks, triggers and buttons were read from the game session, with the button
+  bits and the ranges of the display link (§5), and its Stadia button from the display link,
+  with nothing stuck and nothing lost. With the stock firmware none of it has been seen here
+  and no capture has been made, so `--focus-game` is off by default.
 - The security enums of §11 other than WPA2-PSK with CCMP (7 and 4), the one pair a controller
   has joined a network with here.
