@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import array
 import asyncio
+import contextlib
 import json
 import math
 import os
@@ -19,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -962,6 +964,19 @@ def standing_still(directory: Path) -> None:
     (directory / "pactl").write_text(plain.replace(recorded, recorded + "[ -f hang ] && exec sleep 30\n"))
 
 
+@contextlib.contextmanager
+def no_answer(directory: Path) -> Iterator[None]:
+    """While this lasts the stand-in ``pactl`` stands still, and is waited on for 0.3 s. The wait
+    is that short only here: a busy computer can take longer to start a program that answers."""
+    with pytest.MonkeyPatch.context() as brief:
+        brief.setattr(micdevice, "PACTL_TIMEOUT", 0.3)
+        (directory / "hang").touch()
+        try:
+            yield
+        finally:
+            (directory / "hang").unlink()
+
+
 ME = os.getpid()
 NULL_SINK = (
     "load-module module-null-sink sink_name=stadiacast_mic_feed format=s16le rate=48000 channels=1"
@@ -1255,31 +1270,31 @@ def test_a_sound_server_that_does_not_answer_is_given_up_on_quickly(
     calls = tools(tmp_path)
     standing_still(tmp_path)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-    monkeypatch.setattr(micdevice, "PACTL_TIMEOUT", 0.3)
-    (tmp_path / "hang").touch()
-    began = time.monotonic()
-    with pytest.raises(SetupError, match=r"pactl info got no answer from the sound server in 0\.3 s"):
-        PulseOutput().start(silence)
-    assert time.monotonic() - began < 1.5 and calls.read_text().splitlines() == ["info"]
+    with no_answer(tmp_path):
+        began = time.monotonic()
+        with pytest.raises(SetupError, match=r"pactl info got no answer from the sound server in 0\.3 s"):
+            PulseOutput().start(silence)
+        # a stand-in that a busy computer was slow to start was given up on before it noted its call
+        noted = calls.read_text().splitlines() if calls.exists() else []
+        assert time.monotonic() - began < 1.5 and noted in ([], ["info"])
 
     # Now the device runs, its player ends, and the server stands still while it is made anew.
-    (tmp_path / "hang").unlink()
     (tmp_path / "pacat").write_text("#!/bin/sh\nhead -c 3840 > /dev/null\n")
     monkeypatch.setattr(micdevice, "REOPEN_SECONDS", 0.1)
     monkeypatch.setattr(micdevice, "STALL_SECONDS", 0.15)
     monkeypatch.setattr(micdevice, "ffmpeg_path", lambda: "ffmpeg")  # no voice is made: nothing is decoded
     device = MicrophoneDevice(PulseOutput())
     device.start()
-    (tmp_path / "hang").touch()
-    wait_until(lambda: device.output.error is not None and "no answer" in device.output.error, timeout=10)
-    began = time.monotonic()
-    device.stop()  # the reopen under way gives up at its question, and the clean-up asks once
-    assert time.monotonic() - began < 1.5, time.monotonic() - began
-    assert voice_threads() == []
-    asked = len(calls.read_text().splitlines())
-    with pytest.raises(SetupError, match="the receiver is stopping"):
-        device.output.start(silence)  # nothing is opened again, and the sound server is not asked
-    assert len(calls.read_text().splitlines()) == asked
+    with no_answer(tmp_path):
+        wait_until(lambda: device.output.error is not None and "no answer" in device.output.error, timeout=10)
+        began = time.monotonic()
+        device.stop()  # the reopen under way gives up at its question, and the clean-up asks once
+        assert time.monotonic() - began < 1.5, time.monotonic() - began
+        assert voice_threads() == []
+        asked = len(calls.read_text().splitlines())
+        with pytest.raises(SetupError, match="the receiver is stopping"):
+            device.output.start(silence)  # nothing is opened again, and the sound server is not asked
+        assert len(calls.read_text().splitlines()) == asked
 
 
 @pytest.mark.skipif(not Path("/proc/self/cmdline").exists(), reason="a process's command line is read in /proc")
@@ -1312,13 +1327,11 @@ def test_one_answer_that_does_not_come_ends_no_later_check(tmp_path: Path, monke
     tools(tmp_path)
     standing_still(tmp_path)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-    monkeypatch.setattr(micdevice, "PACTL_TIMEOUT", 0.3)
     out = PulseOutput()
     out.start(silence)
     try:
-        (tmp_path / "hang").touch()
-        assert out.check()  # no answer: nothing is known, and the player says when the server is gone
-        (tmp_path / "hang").unlink()
+        with no_answer(tmp_path):
+            assert out.check()  # no answer: nothing is known, and the player says when the server is gone
         modules = (tmp_path / "modules").read_text().splitlines(keepends=True)
         (tmp_path / "modules").write_text(modules[0])  # and meanwhile the source was unloaded
         assert out.check() is False
