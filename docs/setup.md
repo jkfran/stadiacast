@@ -241,6 +241,10 @@ jq -c 'select(.event=="input")' captures/<stamp>/server.jsonl
 jq -c 'select(.event|test("rpc_|display_|game_"))' captures/<stamp>/server.jsonl
 ```
 
+While a game has the focus (`--focus-game`) the log does not keep every report of the game
+session: it has the ones that press or release a button, about twenty a second of the rest,
+and the last of every movement.
+
 Events worth knowing when something does not work:
 
 | event | meaning |

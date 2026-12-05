@@ -11,7 +11,8 @@ All notable changes to this project are documented here. The format follows
   then reports its sticks, its triggers and a game's buttons on the game session instead of
   the display link, where a stick is read every 50 ms. The Stadia, Assistant and Capture
   buttons stay with the display link, and push to talk with them. `/_status` shows the focus
-  as `game.focus`. Off by default.
+  as `game.focus`, and `stadiacast-show-input` summarizes the game session's reports too. Off
+  by default.
 
 ### Changed
 - A message on the game session that names no button, stick or trigger is no longer read as a

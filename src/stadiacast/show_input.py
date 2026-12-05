@@ -1,8 +1,10 @@
 """Summarize the controller input recorded in a receiver run.
 
-Reads ``<run>/server.jsonl`` (the ``input`` records of type ``rpc_input``) and prints, per
-controller, every button press in order with the button name and how long it was held, plus
-the range each stick axis and trigger covered.
+Reads ``<run>/server.jsonl`` (the ``input`` records that are gamepad reports, the display
+link's and the game session's) and prints, per controller, every button press in order with
+the button name and how long it was held, plus the range each stick axis and trigger covered.
+Of the game session's reports the log holds every press and release and one in a while of the
+rest (:data:`stadiacast.controller.GAME_REPORT_LOG_GAP`): the ranges are of those.
 
     stadiacast-show-input captures/<stamp> [--since HH:MM:SS]
 """
@@ -17,7 +19,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any
 
-from stadiacast.gamepad import button_name
+from stadiacast.gamepad import GamepadState, button_name
 
 DESCRIPTION = """\
 Summarize the controller input recorded in a receiver run: per controller, every button press in
@@ -37,14 +39,16 @@ def _hms(t: float) -> str:
 
 
 def load_input_events(path: str, since: str = "00:00:00") -> list[dict[str, Any]]:
-    """The ``rpc_input`` records of a ``server.jsonl`` at or after the local time ``since``."""
+    """The gamepad reports among the ``input`` records of a ``server.jsonl``, at or after the
+    local time ``since``: the display link's and the game session's (a record with ``axes``; the
+    game session's other messages have none)."""
     events = []
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             rec = json.loads(line)
             if (
                 rec.get("event") == "input"
-                and rec.get("type") == "rpc_input"
+                and "axes" in rec
                 and datetime.datetime.fromtimestamp(_ts(rec)).strftime("%H:%M:%S") >= since
             ):
                 events.append(rec)
@@ -75,12 +79,18 @@ def _print_presses(events: list[dict[str, Any]]) -> None:
 
 def _print_ranges(events: list[dict[str, Any]]) -> None:
     """The range each stick axis and trigger covered."""
-    for group, names in (("axes", ("lx", "ly", "rx", "ry")), ("triggers", ("l", "r"))):
-        for name in names:
-            vals = [rec.get(group, {}).get(name, 0) for rec in events]
-            nonzero = [v for v in vals if v]
-            if nonzero:
-                print(f"  {group}.{name}: {len(nonzero)} non-zero reports, range {min(nonzero)} .. {max(nonzero)}")
+    states = [GamepadState.from_event(rec) for rec in events]  # the two links name the triggers differently
+    for label, field in (
+        ("axes.lx", "lx"),
+        ("axes.ly", "ly"),
+        ("axes.rx", "rx"),
+        ("axes.ry", "ry"),
+        ("triggers.l", "l2"),
+        ("triggers.r", "r2"),
+    ):
+        nonzero = [v for v in (getattr(state, field) for state in states) if v]
+        if nonzero:
+            print(f"  {label}: {len(nonzero)} non-zero reports, range {min(nonzero)} .. {max(nonzero)}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

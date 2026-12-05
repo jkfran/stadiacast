@@ -146,7 +146,9 @@ controller through `ctl.send_rpc`, `ctl.mark_input`, `ctl.emit_input_event` and
 `ctl.game_focus_changed`, and hears from it when the display link reports a stick, a trigger or
 a game's button anew while the game has the focus (`on_display_input`): with the game session
 silent, the input is the display link's again. Its `InputDecoder` reads each message of a series
-once and keeps every gamepad's state, since a message names only what changed.
+once and keeps every gamepad's state, since a message names only what changed. While the game
+has the focus, the log gets the game session's reports that press or release a button, about
+twenty a second of the rest and the last of a movement; the input and the pad get every one.
 
 **`VirtualGamepads`** (`--gamepad`) belongs to the `Receiver`. Each `ControllerSession` hands
 it the controller's input as it stands at every report (`on_state`), whichever link the report

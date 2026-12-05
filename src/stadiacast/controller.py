@@ -50,6 +50,10 @@ DISPLAY_STATES = ("idle", "dtls-connected", "get-controller-state-sent", "contro
 MIC_ANSWER_TIMEOUT = 1.0
 #: How often one request is sent in all, and how often a controller that sends unasked is told to stop.
 MIC_TRIES = 4
+#: Seconds between two ``input`` records of the game session's reports while a game has the
+#: focus: the log is not the place for every reading of a stick. A report that presses or
+#: releases a button is always written, and so is the last of a movement.
+GAME_REPORT_LOG_GAP = 0.05
 
 #: Placeholder identity of this display in the discovery responses (the firmware only checks presence).
 DISPLAY_ID = SERVER_NAME
@@ -167,6 +171,9 @@ class ControllerSession:
         self._last_input: GamepadState | None = None  # previous ControllerToDisplay #3 report
         self._display_before: GamepadState | None = None  # and the one before it
         self._game_input: GamepadState | None = None  # the game session's latest report
+        self._game_report_logged = -math.inf  # monotonic time of the last input record of a game session's report
+        self._held_back: dict[str, Any] | None = None  # the game session's newest report, when the log has not got it
+        self._held_back_timer: asyncio.TimerHandle | None = None  # writes it when nothing newer has been written
         #: This boot's input as its latest report left it, and when that came (monotonic).
         self.latest_input: tuple[GamepadState, float] | None = None
         self._audio: AudioSender | None = None  # headset jack, created when a stream starts
@@ -233,6 +240,7 @@ class ControllerSession:
             if task:
                 task.cancel()
         self._rtcp_task = self._display_task = self._display_fallback_task = None
+        self._log_held_back()
         self._stop_audio()
         if self.mic_on:  # a controller left with its microphone on would go on sending to nobody
             self.mic_stop(reason="stop")
@@ -266,6 +274,7 @@ class ControllerSession:
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
             setattr(self, name, None)
+        self._log_held_back()  # the boot that ends here has the last word of its own input
         self.log(
             "boot_state_reset",
             reason=reason,
@@ -1453,10 +1462,43 @@ class ControllerSession:
         """One decoded input event, stamped with this controller: to the log, to the controller's
         input when it is a gamepad report, and to the receiver's queue."""
         ev["controller"] = self.label
-        self.log("input", **ev)
+        self._log_input(ev)
         if "axes" in ev:  # a gamepad report; the game session's other events carry none
             self._on_report(GamepadState.from_event(ev), from_game=ev.get("via") == "game")
         self.rx.publish_event(ev)
+
+    def _log_input(self, ev: dict[str, Any]) -> None:
+        """An input event's record. Every event has one but the game session's reports while the
+        game has the focus: of those the log gets the ones that press or release a button, one in
+        every :data:`GAME_REPORT_LOG_GAP` seconds, and the last of a movement. That one is
+        written when the time is up and nothing newer has been, so its ``ts`` is later than the
+        report was; ``t_us`` is the report's own time."""
+        report = ev.get("via") == "game" and "axes" in ev
+        now = time.monotonic()
+        if report and self.game.focused and not (ev["pressed"] or ev["released"]):
+            wait = self._game_report_logged + GAME_REPORT_LOG_GAP - now
+            if wait > 0:
+                self._held_back = ev
+                if self._held_back_timer is None:
+                    self._held_back_timer = asyncio.get_running_loop().call_later(wait, self._log_held_back)
+                return
+        if report:
+            self._forget_held_back()  # this one is newer
+            self._game_report_logged = now
+        self.log("input", **ev)
+
+    def _log_held_back(self) -> None:
+        """Write the report that was held back, if one is: its time is up, or the session ends."""
+        ev = self._held_back
+        self._forget_held_back()
+        if ev is not None:
+            self._game_report_logged = time.monotonic()
+            self.log("input", **ev)
+
+    def _forget_held_back(self) -> None:
+        if self._held_back_timer is not None:
+            self._held_back_timer.cancel()
+        self._held_back = self._held_back_timer = None
 
     def _on_report(self, report: GamepadState, from_game: bool) -> None:
         """One gamepad report, from either link: what it makes of the controller's input goes to

@@ -73,6 +73,10 @@ FOCUS_TRIES = 4
 #: Seconds the game session may have reported nothing before a display link that reports a
 #: stick, a trigger or a game's button is believed: the input has gone back to it.
 FOCUS_QUIET = 0.5
+#: Seconds between two ``game_input`` records while the game has the focus, once the first three
+#: are written: every report of the controls is a payload then. A payload that acknowledges
+#: something of the display's for the first time is always written.
+GAME_PAYLOAD_LOG_GAP = 1.0
 
 
 #: Common name of the game endpoint's DTLS certificate (only its fingerprint matters to the controller).
@@ -150,6 +154,7 @@ class GameSession:
         self._focus_asked: tuple[int, int] | None = None  # the focus_game request not answered yet: ticket, tries
         self._focus_watch: asyncio.TimerHandle | None = None  # asks again when no answer comes
         self._heard_at = -math.inf  # monotonic time the focus came, or of the game session's latest report since
+        self._input_logged = -math.inf  # monotonic time of the last game_input record
 
     # ---- lifecycle -----------------------------------------------------------------------
     async def start(self, bind: str, port: int) -> None:
@@ -628,24 +633,31 @@ class GameSession:
             g["input_payload_type"] = pkt.payload_type
         if decoded.get("session_id"):
             g["series_session_id"] = decoded["session_id"]
-        if decoded.get("ack_sequence_number") is not None:
-            g["controller_ack"] = decoded["ack_sequence_number"]
+        ack = decoded.get("ack_sequence_number")
+        acknowledged = ack is not None and ack != g["controller_ack"]  # something of ours, for the first time
+        if ack is not None:
+            g["controller_ack"] = ack
         for ev in decoded.get("events", []):
             if ev.get("type") == "gamepad" and ev.get("id") is not None:
                 g["gamepad_id"] = ev["id"]
-        if g["input_messages"] == 1:
+        n = g["input_messages"]
+        if n == 1:
             self.ctl.mark_input("game")
-        self.log(
-            "game_input",
-            _quiet=g["input_messages"] > 3,
-            framing=framing,
-            n=g["input_messages"],
-            n_events=len(decoded.get("events", [])),
-            repeated=decoded.get("repeated", 0),
-            sequence_number=decoded.get("sequence_number"),
-            ack=decoded.get("ack_sequence_number"),
-            compressed=decoded.get("compressed", False),
-        )
+        now = time.monotonic()
+        thinned = self.focused and n > 3 and not acknowledged
+        if not thinned or now - self._input_logged >= GAME_PAYLOAD_LOG_GAP:
+            self._input_logged = now
+            self.log(
+                "game_input",
+                _quiet=n > 3,
+                framing=framing,
+                n=n,
+                n_events=len(decoded.get("events", [])),
+                repeated=decoded.get("repeated", 0),
+                sequence_number=decoded.get("sequence_number"),
+                ack=decoded.get("ack_sequence_number"),
+                compressed=decoded.get("compressed", False),
+            )
         if self.cfg.ack_mode == "rtp" and decoded.get("sequence_number") is not None:
             ack = self.protos.InputProtocolMessage()
             ack.ack_sequence_number = decoded["sequence_number"]

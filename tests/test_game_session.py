@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from stadiacast import game_session
+from stadiacast import controller, game_session
 from stadiacast.game_session import FOCUS_TRIES
 from stadiacast.gamepad import Button, GamepadState
 from tests.helpers import connect_firmware_flow, make_receiver, single, wait_for
@@ -686,6 +686,127 @@ def test_a_message_that_comes_again_with_each_series_is_one_report(tmp_path):
             fc.send_game_message(gid=1, axis_left_x=400)  # what was acknowledged does not come again
             assert (await rx.wait_event(5))["axes"]["lx"] == 400
             assert cs.game.input.stats["repeated"] == 3 and _input(rx) == GamepadState(lx=400)
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
+def test_the_log_keeps_some_of_the_game_sessions_reports(tmp_path, monkeypatch):
+    """With the focus a report comes for every reading of the controls. The log keeps the ones that
+    press or release a button and one in a while of the rest, and of the payloads the first three
+    and one in a while. Every report is the input, and goes on to whatever reads the events. What
+    the controller acknowledges is written each time, and a report the log was still owed is
+    written when the receiver stops."""
+    monkeypatch.setattr(controller, "GAME_REPORT_LOG_GAP", 60)
+    monkeypatch.setattr(game_session, "GAME_PAYLOAD_LOG_GAP", 60)
+
+    def inputs(rx) -> list[dict]:
+        return [r for r in rx.log.records if r["event"] == "input"]
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path, focus_game=True)
+        try:
+            await wait_for(lambda: single(rx).game.focused)
+            for x in range(1, 9):
+                fc.send_game_message(gid=1, axis_left_x=x)
+            fc.send_game_message(gid=1, buttons=A)
+            fc.send_game_message(gid=1, axis_left_x=99)
+            fc.send_game_message(gid=1, buttons=0)
+            events = [await rx.wait_event(5) for _ in range(11)]
+            assert [ev["axes"]["lx"] for ev in events] == [*range(1, 9), 8, 99, 99]
+            assert _input(rx) == GamepadState(lx=99)
+            assert [(r["axes"]["lx"], r["pressed"], r["released"]) for r in inputs(rx)] == [
+                (1, [], []),
+                (8, [12], []),
+                (99, [], [12]),
+            ]
+            assert single(rx).session["game"]["input_messages"] == 11
+            # what the controller acknowledges of the display's series is written the first time it says so
+            assert fc.send_game_ack(1) and fc.send_game_ack(2) and fc.send_game_ack(2)
+            await wait_for(lambda: single(rx).session["game"]["input_messages"] == 14)
+            payloads = [r for r in rx.log.records if r["event"] == "game_input"]
+            assert [(r["n"], r["n_events"], r["repeated"], r["ack"]) for r in payloads] == [
+                (1, 1, 0, None),
+                (2, 1, 1, None),
+                (3, 1, 2, None),
+                (12, 0, 0, 1),
+                (13, 0, 0, 2),
+            ]
+            # the display link's reports are all written, as they were
+            for lx in (1, 2, 3):
+                assert fc.send_input_rpc(lx=lx)
+            await wait_for(lambda: len(inputs(rx)) == 6)
+            fc.send_game_message(gid=1, axis_left_x=123)  # held back for longer than this test lasts
+            await wait_for(lambda: single(rx).session["game"]["input_messages"] == 15)
+            assert len(inputs(rx)) == 6
+        finally:
+            fc.close()
+            await rx.stop()
+        assert inputs(rx)[-1]["axes"]["lx"] == 123 and len(inputs(rx)) == 7
+
+    asyncio.run(run())
+
+
+def test_the_last_report_of_a_movement_is_in_the_log(tmp_path, monkeypatch):
+    """A stick that is flicked comes back to rest within the time the log keeps one report of.
+    The report that says so is written when nothing newer has been: a log whose last word is a
+    stick held over would say what never was. A report that was held back is not written after
+    a newer one."""
+    monkeypatch.setattr(controller, "GAME_REPORT_LOG_GAP", 0.3)  # more than the steps of this test take
+
+    def logged(rx) -> list[tuple[int, list[int]]]:
+        return [(r["axes"]["lx"], r["pressed"]) for r in rx.log.records if r["event"] == "input"]
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path, focus_game=True)
+        try:
+            await wait_for(lambda: single(rx).game.focused)
+            for x in (20000, 25000, 0):
+                fc.send_game_message(gid=1, axis_left_x=x)
+            await wait_for(lambda: _input(rx) == GamepadState())
+            assert logged(rx) == [(20000, [])]  # the two that followed are held back
+            await wait_for(lambda: len(logged(rx)) == 2)
+            assert logged(rx) == [(20000, []), (0, [])]
+            await asyncio.sleep(0.5)
+            assert len(logged(rx)) == 2  # written once
+            fc.send_game_message(gid=1, axis_left_x=1)
+            fc.send_game_message(gid=1, axis_left_x=2)  # held back
+            fc.send_game_message(gid=1, buttons=A)  # written at once, and says where the stick is
+            await wait_for(lambda: len(logged(rx)) == 4)
+            await asyncio.sleep(0.5)
+            assert logged(rx)[2:] == [(1, []), (2, [12])]
+            fc.send_game_message(gid=1, axis_left_x=3)
+            fc.send_game_message(gid=1, axis_left_x=4)  # held back when the controller is switched off
+            await wait_for(lambda: single(rx).session["game"]["input_messages"] == 8)
+            assert logged(rx)[4:] == [(3, [])]
+            fc.power_off()
+            await wait_for(lambda: len(logged(rx)) == 6, 5)
+            assert logged(rx)[5] == (4, [])
+            names = [r["event"] for r in rx.log.records]  # and it is the last word of the boot that ended
+            assert len(names) - names[::-1].index("input") < len(names) - names[::-1].index("boot_state_reset")
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
+def test_without_the_focus_the_log_has_every_record_of_the_game_session(tmp_path, monkeypatch):
+    """A game session that has not got the focus sends a message at its start and its
+    acknowledgements of the rumble: nothing there is thinned, however close together it comes."""
+    monkeypatch.setattr(controller, "GAME_REPORT_LOG_GAP", 60)
+    monkeypatch.setattr(game_session, "GAME_PAYLOAD_LOG_GAP", 60)
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path)
+        try:
+            for x in range(1, 7):
+                fc.send_game_message(gid=1, axis_left_x=x)
+            await wait_for(lambda: single(rx).session["game"]["input_messages"] == 6)
+            assert [r["axes"]["lx"] for r in rx.log.records if r["event"] == "input"] == [1, 2, 3, 4, 5, 6]
+            assert [r["n"] for r in rx.log.records if r["event"] == "game_input"] == [1, 2, 3, 4, 5, 6]
         finally:
             fc.close()
             await rx.stop()
