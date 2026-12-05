@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-05
+
+The game's focus: with `--focus-game` a controller reports its sticks, its triggers and a
+game's buttons on the game session instead of the display link, where it reads a stick
+every 50 ms.
+
 ### Added
 - `--focus-game` tells a controller that the game it has started has the focus. The controller
   then reports its sticks, its triggers and a game's buttons on the game session instead of
@@ -318,7 +324,8 @@ confirmed against real controllers running the last Wi-Fi firmware, `ota.282115`
   security policy, code of conduct.
 - MIT License, with a `NOTICE` for the three protobuf schemas reproduced from the firmware.
 
-[Unreleased]: https://github.com/jkfran/stadiacast/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/jkfran/stadiacast/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/jkfran/stadiacast/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/jkfran/stadiacast/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/jkfran/stadiacast/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/jkfran/stadiacast/compare/v1.2.0...v1.2.1
