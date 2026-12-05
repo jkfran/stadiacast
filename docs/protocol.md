@@ -161,6 +161,10 @@ Sent as an `RpcNotification` whenever something changes; decoded by `stadiacast.
 Bits 0 to 15 are the XInput `wButtons` layout; Stadia maps to the (undocumented) guide bit
 `0x0400`; Assistant and Capture have no XInput equivalent.
 
+While a game has the focus (§6) the sticks, the triggers and a game's buttons come on the game
+session instead. The display link then goes on reporting the buttons that are the display's to
+act on: Stadia, Assistant and Capture.
+
 ### What the controller reports about itself
 
 Three things the controller volunteers once the link is up, all seen on our rig; the receiver
@@ -303,6 +307,15 @@ Game streaming is a second WebRTC session, and it is the only path to the rumble
    **haptics watchdog stops the motors 5 s after the last write**, so the receiver re-sends a
    held level every `--rumble-refresh` seconds (2 s) and ends a timed pulse with an explicit
    0/0. `POST /_rumble {"left", "right", "ms"?, "framing"?}` drives it.
+7. **The focus.** A game that has started does not have the controller's input yet: the
+   controller's app goes on reporting to the display link (§5), as it does for a menu, where
+   it reads a stick every 50 ms. Two requests with an empty message move the input:
+   **`focus_game`** (`DisplayToController` #4, the app's FOCUS_GAME event) and **`focus_menu`**
+   (#3, FOCUS_MENU). After `focus_game` the controller reports its controls on the game
+   session, every 8 ms by the account of a contributor who plays that way (§12), and the
+   display link carries the display's own buttons alone (§5). `--focus-game` sends `focus_game`
+   when `StartGame` has been answered OK, and again when no answer comes within a second, four
+   times in all; `game.focus` in `/_status` is `menu` or `game`.
 
 Requests on the game session's RPC channel (`0xFFFA`, or `0x74`) are answered with an empty OK
 (`--game-rpc-reply`).
@@ -496,5 +509,12 @@ is never sent.
 - The input RTP payload type (96) and the ack format (`InputProtocolMessage` with only
   `ack_sequence_number`, sent on our own SSRC).
 - What the game session's RPC requests mean (they are answered with an empty OK).
+- What the game's focus changes (§6, item 7). The two requests and the app events they
+  raise are the firmware's. That the input then comes on the game session every 8 ms, while the
+  display link
+  goes on reporting Stadia, Assistant and Capture, is the account of a contributor who plays
+  that way; no capture of it has been made here yet, and `--focus-game` is off by default.
+  The button bits and the ranges of a game session's report are read as the display link's
+  (§5).
 - The security enums of §11 other than WPA2-PSK with CCMP (7 and 4), the one pair a controller
   has joined a network with here.

@@ -8,6 +8,11 @@ parameters and host candidate; the controller then connects to it as the DTLS cl
 arrives on that session's sub-channel 0x66, and the same channel carries the input feedback
 relay, which is the only path to the controller's rumble motors
 (``InputFeedbackMessage_V2.gamepad_vibration``).
+
+A game that has started does not have the controller's input yet: the controller goes on
+reporting to the display link, as it does for a menu, until the display says that the game has
+the focus (DisplayToController #4 ``focus_game``, sent with ``--focus-game``).  From then on the
+sticks, the triggers and a game's buttons come on the game session.
 """
 
 from __future__ import annotations
@@ -60,6 +65,10 @@ HAPTICS_WATCHDOG_S = 5.0
 #: How a message goes out on the game session: RTP in WireHeader2 0x66, the bare message in 0x66,
 #: SRTP on the UDP flow, or the bare message as a DTLS record without WireHeader2.
 GAME_FRAMINGS = ("rtp", "raw", "srtp", "unframed")
+#: How long the controller has to answer ``focus_game`` before it is asked again, and how often it
+#: is asked in all: the request is one datagram, like every RPC of the display link.
+FOCUS_ANSWER_TIMEOUT = 1.0
+FOCUS_TRIES = 4
 
 
 #: Common name of the game endpoint's DTLS certificate (only its fingerprint matters to the controller).
@@ -78,6 +87,7 @@ def _fresh_state() -> dict[str, Any]:
         "start_game_ticket": None,
         "start_game_sent": 0,
         "result": None,
+        "focus": "menu",  # where the controller sends its input: the display link (menu) or the game session (game)
         "init_requests": 0,
         "init_answered": 0,
         "offer": None,
@@ -133,6 +143,8 @@ class GameSession:
         self._feedback_seq = 0  # sequence numbers of our InputMessageSeries to the controller
         self._start_game_at: float | None = None  # monotonic time of our last StartGame
         self._init_at: float | None = None  # monotonic time we answered the InitializationRequest
+        self._focus_asked: tuple[int, int] | None = None  # the focus_game request not answered yet: ticket, tries
+        self._focus_watch: asyncio.TimerHandle | None = None  # asks again when no answer comes
 
     # ---- lifecycle -----------------------------------------------------------------------
     async def start(self, bind: str, port: int) -> None:
@@ -140,6 +152,7 @@ class GameSession:
 
     def close(self) -> None:
         self.cancel_tasks()
+        self._forget_focus()
         self.endpoint.close()
 
     def cancel_tasks(self) -> None:
@@ -152,6 +165,7 @@ class GameSession:
     def reset(self) -> None:
         """A new boot of the controller: forget the previous game session."""
         self.cancel_tasks()
+        self._forget_focus()
         self.state.clear()
         self.state.update(_fresh_state())
         self._start_game_at = None
@@ -211,23 +225,6 @@ class GameSession:
         self.log("game_start_requested", key=key, ticket=ticket, display_state=self.ctl.display_state)
         return ticket
 
-    def send_focus_game(self) -> int | None:
-        """DisplayToController #4 focus_game (dispatcher app event 4 FOCUS_GAME).
-
-        A successful StartGame starts the controller's StreamingClient, but the
-        app stays in FOCUS_MENU until it receives focus_game. Without this
-        notification, input keeps arriving on the display-link RPC path at the
-        menu polling rate (YetiMenuPollMs = 50 ms / 20 Hz) instead of the game
-        session path (YetiGamePollMs = 8 ms / 125 Hz).
-        """
-        msg = self.protos.DisplayToController()
-        msg.focus_game.SetInParent()
-        ticket = self.ctl.send_rpc("request", msg, purpose="focus_game")
-        if ticket is None:
-            return None
-        self.log("game_focus_requested", key=self.state.get("key"), ticket=ticket)
-        return ticket
-
     def on_start_game_response(self, ticket: int | None, rpc: dict[str, Any]) -> None:
         g = self.state
         code = rpc.get("code") or 0
@@ -236,7 +233,8 @@ class GameSession:
         if code == 0:
             g["state"] = "game-started"
             self.log("game_started", key=g["key"], ticket=ticket, after_s=waited)
-            self.send_focus_game()
+            if self.cfg.focus_game:
+                self.send_focus_game()
         else:
             g["state"] = "game-start-failed"
             self.log(
@@ -264,6 +262,84 @@ class GameSession:
             "application/json",
             handler="start_game",
         )
+
+    # ---- the focus -----------------------------------------------------------------------
+    @property
+    def focused(self) -> bool:
+        """Whether the game has the focus: the controller's input comes on the game session."""
+        return bool(self.state["focus"] == "game")
+
+    def send_focus_game(self, tries: int = 1) -> int | None:
+        """DisplayToController #4 ``focus_game``: the game has the focus, not the display's menu.
+
+        A controller whose game has started goes on reporting its input to the display link, as
+        it does for a menu. Told that the game has the focus, it reports on the game session
+        instead (``docs/protocol.md``). The request is one datagram: it is sent again when no
+        answer comes within :data:`FOCUS_ANSWER_TIMEOUT`, :data:`FOCUS_TRIES` times in all.
+        """
+        msg = self.protos.DisplayToController()
+        msg.focus_game.SetInParent()
+        ticket = self.ctl.send_rpc("request", msg, purpose="focus_game")
+        self._forget_focus()
+        if ticket is None:
+            return None
+        self._focus_asked = (ticket, tries)
+        self._focus_watch = asyncio.get_running_loop().call_later(
+            FOCUS_ANSWER_TIMEOUT, self._on_focus_unanswered, ticket
+        )
+        self.log("game_focus_requested", key=self.state["key"], ticket=ticket, tries=tries)
+        return ticket
+
+    def on_focus_game_response(self, ticket: int | None, rpc: dict[str, Any]) -> None:
+        """The controller's answer to ``focus_game``. An OK answers every try, for as long as the
+        game it was asked for runs. An error leaves the input where it is, on the display link,
+        and ends the asking when it answers the latest try."""
+        code = rpc.get("code") or 0
+        if code == 0:
+            if self.state["state"] == "game-started":
+                self._focus_on_game(ticket=ticket)
+            else:  # the answer of a game that has ended since: no game is there to have the focus
+                self.log("game_focus_late", ticket=ticket, game_state=self.state["state"])
+            return
+        if self._focus_asked is not None and self._focus_asked[0] == ticket:
+            self._forget_focus()
+        self.log(
+            "game_focus_failed",
+            key=self.state["key"],
+            ticket=ticket,
+            code=code,
+            error_message=rpc.get("error_message") or None,
+        )
+
+    def _focus_on_game(self, **how: Any) -> None:
+        self._forget_focus()
+        if not self.focused:
+            self.state["focus"] = "game"
+            self.log("game_focused", key=self.state["key"], **how)
+
+    def _focus_on_menu(self) -> None:
+        """The game session is over, and the game's focus with it."""
+        self._forget_focus()
+        if self.focused:
+            self.state["focus"] = "menu"
+
+    def _on_focus_unanswered(self, ticket: int) -> None:
+        """No answer in :data:`FOCUS_ANSWER_TIMEOUT`: the request is sent again. A game session
+        that ends takes this watch with it."""
+        self._focus_watch = None
+        if self._focus_asked is None or self._focus_asked[0] != ticket:
+            return
+        tries = self._focus_asked[1]
+        again = self.send_focus_game(tries + 1) if tries < FOCUS_TRIES else None
+        self.log("game_focus_unanswered", ticket=ticket, tries=tries, again=again)
+        if again is None:
+            self._forget_focus()
+
+    def _forget_focus(self) -> None:
+        """Nothing is waited for any more: no answer, and no time to ask again."""
+        if self._focus_watch is not None:
+            self._focus_watch.cancel()
+        self._focus_watch = self._focus_asked = None
 
     # ---- the StreamingClient's RPCs, proxied through the display link --------------------
     def on_proxy_request(self, ticket: int, pr: Any) -> None:
@@ -337,6 +413,8 @@ class GameSession:
                 code=p.enum(f"{PKG_RPC}.StatusCode", "INVALID_ARGUMENT"),
                 message="Undecodable RtcSdpOffer",
             )
+        # a new game session: its game has not got the focus yet
+        self._focus_on_menu()
         ep = self.endpoint
         ep.new_local_credentials(GAME_ICE_UFRAG_LEN, GAME_ICE_PWD_LEN)
         ep.controlling = False
@@ -421,6 +499,7 @@ class GameSession:
                 self._rumble_task.cancel()
                 self._rumble_task = None
             g["state"] = "game-closed"
+            self._focus_on_menu()  # without a game session the input can only be the display link's
             self.log("game_closed", wire_in=g["wire_in"], input_messages=g["input_messages"])
 
     def _on_rtcp(self, data: bytes) -> None:

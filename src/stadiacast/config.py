@@ -112,6 +112,7 @@ class Config:
     # -- game session ----------------------------------------------------------------------
     start_game: str | None = None  # StartGame key sent once READY (None = off; "auto" = generated)
     start_game_delay: float = 1.0  # seconds after READY before StartGame
+    focus_game: bool = False  # once the game has started, tell the controller that it has the focus
     game_framing: str = "auto"  # auto | rtp | raw | srtp | unframed
     game_rpc_reply: str = "ok"  # ok | unimplemented | none
     rumble_refresh: float = 2.0  # re-send a sustained vibration this often (haptics watchdog: 5 s)

@@ -252,6 +252,8 @@ Events worth knowing when something does not work:
 | `display_rpc_unanswered` | the controller never answered `GetControllerStateRequest`; see protocol.md on the ResolveDiscovery trigger |
 | `rpc_out_failed` | an RPC was attempted without a DTLS session |
 | `game_start_failed` | the controller refused `StartGame` (it was not in BROWSE) |
+| `game_focused` | `--focus-game`: the game has the focus and the controller's input comes on the game session; `game.focus` in `/_status` is then `game` |
+| `game_focus_failed`, `game_focus_unanswered` | the controller answered the request for the focus with an error (`code`), or not within a second (with `again` it was sent once more, four times in all); the input stays on the display link |
 | `rumble_refresh_failed` | the game session dropped while a rumble was held |
 | `audio_start_failed` | the `--audio-source` stream could not start (`spec` is the source, `error` says why): no ffmpeg with libopus on `PATH`, or the source was refused |
 | `audio_source_invalid` | the `--audio-source` spelling is wrong, or the capture it names cannot be set up on this machine (no loopback device, missing extra) |

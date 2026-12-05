@@ -1283,6 +1283,8 @@ class ControllerSession:
             self._on_audio_config(msg.audio_configuration_changed)
         elif kind == "response" and rec.get("purpose") == "start_game":
             self.game.on_start_game_response(ticket, rpc)
+        elif kind == "response" and rec.get("purpose") == "focus_game":
+            self.game.on_focus_game_response(ticket, rpc)
         elif kind == "response" and rec.get("purpose") in ("microphone_on", "microphone_off"):
             self._on_microphone_answer(
                 ticket, rec["purpose"] == "microphone_on", int(rpc.get("code") or 0), rpc.get("error_message") or None

@@ -169,6 +169,9 @@ class Receiver:
             self.log(
                 "gamepad_start_game", note="--gamepad switches StartGame on so the game's rumble reaches the controller"
             )
+        if self.cfg.focus_game and self.cfg.start_game is None:
+            self.cfg.start_game = "auto"
+            self.log("focus_start_game", note="--focus-game switches StartGame on: the focus is a game's to have")
         if self.cfg.clock_pin:
             self._clock_base = resolve_clock_pin(self.cfg)
             self.log(
@@ -209,6 +212,7 @@ class Receiver:
             clearcut_block=self.cfg.clearcut_block,
             rpc_wire_id=f"{self.cfg.rpc_wire_id:#04x}",
             start_game=self.cfg.start_game,
+            focus_game=self.cfg.focus_game,
             mic=self.cfg.mic,
             mic_device=None if self.mic_device is None else self.mic_device.output.name,
             mic_record=self.cfg.mic_record,
@@ -1005,8 +1009,8 @@ class Receiver:
         once the link is up), ``ip``, ``last_seen_s`` (seconds since anything came from it; a
         connected controller is heard from every 1.5 s), ``battery_percent``, ``headset``,
         ``microphone`` (whether it was asked for its microphone), its virtual ``gamepad`` as in
-        ``/_status``, and ``input``: the latest report with the held buttons by name and
-        ``age_s``, or ``None`` when this boot has sent none.
+        ``/_status``, and ``input``: the input as the latest report left it, with the held
+        buttons by name and ``age_s``, or ``None`` when this boot has sent none.
         """
         now = time.monotonic()
         pads = self.gamepads.status() if self.gamepads is not None else {}

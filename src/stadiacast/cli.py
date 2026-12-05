@@ -396,6 +396,13 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
     )
     g.add_argument("--start-game-delay", type=float, default=1.0, help="seconds after READY before StartGame")
     g.add_argument(
+        "--focus-game",
+        action="store_true",
+        help="once the game has started, tell the controller that the game has the focus (DisplayToController #4 "
+        "focus_game): its sticks, its triggers and a game's buttons then come on the game session instead of the "
+        "display link; switches StartGame on",
+    )
+    g.add_argument(
         "--game-framing",
         choices=("auto", *GAME_FRAMINGS),
         default="auto",
@@ -529,6 +536,7 @@ def parse_args(argv: Sequence[str] | None = None) -> Config:
         send_log_report=a.send_log_report,
         start_game=a.start_game,
         start_game_delay=a.start_game_delay,
+        focus_game=a.focus_game,
         game_framing=a.game_framing,
         game_rpc_reply=a.game_rpc_reply,
         rumble_refresh=a.rumble_refresh,

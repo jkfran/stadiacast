@@ -1,12 +1,20 @@
 """The game session: StartGame, the proxied InitializationRequest, the second ICE/DTLS session, input on
-its 0x66 channel, the RPC channel and rumble with the haptics watchdog."""
+its 0x66 channel, the RPC channel, rumble with the haptics watchdog, and the game's focus: asking for it
+and what the controller's input is while the game has it."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 
+import pytest
+
+from stadiacast import game_session
+from stadiacast.game_session import FOCUS_TRIES
+from stadiacast.gamepad import Button, GamepadState
 from tests.helpers import connect_firmware_flow, make_receiver, single, wait_for
+
+A, B, X, STADIA = int(Button.A), int(Button.B), int(Button.X), int(Button.STADIA)
 
 
 def test_start_game_sent_once_ready_and_its_reply_held(tmp_path):
@@ -341,6 +349,200 @@ def test_rumble_on_the_game_session_and_the_watchdog_refresh(tmp_path):
             assert (await rumble(b"", method="PUT"))[0] == 405
         finally:
             fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
+async def _start_a_game(tmp_path, prepare=None, **overrides):
+    """A receiver and a lab controller whose game session has started. ``prepare`` is given the
+    controller before the receiver has seen it READY, which is before anything of the game."""
+    rx = make_receiver(
+        tmp_path,
+        display_rpc_delay=0.05,
+        display_rpc_interval=0.1,
+        start_game="auto",
+        start_game_delay=0.05,
+        **overrides,
+    )
+    await rx.start()
+    fc = await connect_firmware_flow(rx, game_mode=True, game_framing="raw")
+    if prepare is not None:
+        prepare(fc)
+    await asyncio.wait_for(fc.display_ready.wait(), 5)
+    assert (await fc.keepalive())["code"] == 0
+    await wait_for(lambda: single(rx).session["game"]["state"] == "game-started", 8)
+    return rx, fc
+
+
+def _focus_requests_sent(rx) -> int:
+    return sum(1 for r in rx.log.records if r["event"] == "rpc_out" and r.get("purpose") == "focus_game")
+
+
+def _input(rx) -> GamepadState | None:
+    """The controller's input as the receiver has it, ``None`` before the first report."""
+    latest = single(rx).latest_input
+    return None if latest is None else latest[0]
+
+
+def test_the_focus_is_asked_for_when_the_game_has_started_and_only_with_the_flag(tmp_path):
+    """--focus-game: DisplayToController #4 focus_game follows the OK to StartGame, as a request with
+    an empty message, and the controller's OK makes the game session the input's. Without the flag
+    nothing is asked, and the input stays the display link's."""
+
+    async def run(sub: str, focus_game: bool):
+        (tmp_path / sub).mkdir()
+        rx, fc = await _start_a_game(tmp_path / sub, focus_game=focus_game)
+        try:
+            g = single(rx).session["game"]
+            if not focus_game:
+                await asyncio.sleep(0.3)
+                assert fc.focus_requests == [] and fc.focus == "menu"
+                assert g["focus"] == "menu" and not single(rx).game.focused
+                assert rx.log.counts.get("game_focus_requested", 0) == 0
+                return
+            await wait_for(lambda: g["focus"] == "game")
+            assert fc.focus_requests == ["game"] and fc.focus == "game"
+            assert single(rx).game.focused
+            names = [r["event"] for r in rx.log.records]
+            assert names.index("game_started") < names.index("game_focus_requested") < names.index("game_focused")
+            rec = next(r for r in rx.log.records if r["event"] == "rpc_out" and r.get("purpose") == "focus_game")
+            assert rec["kind"] == "request" and rec["msg"] == {"focus_game": {}}
+            assert bytes.fromhex(rec["record"])[2:4] == b"\x75\x00"  # the display's RPC id
+            asked = next(r for r in rx.log.records if r["event"] == "game_focus_requested")
+            assert (asked["ticket"], asked["tries"], asked["key"]) == (rec["ticket"], 1, g["key"])
+            await asyncio.sleep(0.3)  # answered: nothing is asked again
+            assert fc.focus_requests == ["game"]
+            # a new boot starts with the display's focus, and asks again once its game has started
+            fc.close()
+            fc = await connect_firmware_flow(rx, game_mode=True, game_framing="raw")
+            await asyncio.wait_for(fc.display_ready.wait(), 5)
+            assert single(rx).session["game"]["focus"] == "menu" and _input(rx) is None
+            assert (await fc.keepalive())["code"] == 0
+            await wait_for(lambda: single(rx).session["game"]["focus"] == "game", 8)
+            assert fc.focus_requests == ["game"]
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run("without", False))
+    asyncio.run(run("with", True))
+
+
+def test_a_focus_request_that_is_lost_is_sent_again(tmp_path, monkeypatch):
+    """The request is one datagram. With no answer in FOCUS_ANSWER_TIMEOUT it goes out again, and
+    the controller that then hears it is in the game's focus."""
+    monkeypatch.setattr(game_session, "FOCUS_ANSWER_TIMEOUT", 0.1)
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path, lambda fc: setattr(fc, "focus_lose_requests", 2), focus_game=True)
+        try:
+            g = single(rx).session["game"]
+            await wait_for(lambda: g["focus"] == "game")
+            assert fc.focus_requests == ["game"]  # the third was heard
+            assert _focus_requests_sent(rx) == 3
+            unanswered = [r for r in rx.log.records if r["event"] == "game_focus_unanswered"]
+            assert [(r["tries"], r["again"] is not None) for r in unanswered] == [(1, True), (2, True)]
+            asked = [r for r in rx.log.records if r["event"] == "game_focus_requested"]
+            assert [r["tries"] for r in asked] == [1, 2, 3]
+            await asyncio.sleep(0.3)  # answered: the watch is over
+            assert _focus_requests_sent(rx) == 3
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
+def test_a_controller_that_never_answers_is_asked_a_few_times_and_no_more(tmp_path, monkeypatch):
+    monkeypatch.setattr(game_session, "FOCUS_ANSWER_TIMEOUT", 0.05)
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path, lambda fc: setattr(fc, "focus_lose_requests", 99), focus_game=True)
+        try:
+            await wait_for(lambda: rx.log.counts.get("game_focus_unanswered", 0) == FOCUS_TRIES)
+            await asyncio.sleep(0.3)
+            assert _focus_requests_sent(rx) == FOCUS_TRIES == 4
+            last = [r for r in rx.log.records if r["event"] == "game_focus_unanswered"][-1]
+            assert (last["tries"], last["again"]) == (FOCUS_TRIES, None)
+            assert single(rx).session["game"]["focus"] == "menu" and fc.focus_requests == []
+            # the display link is none the worse for it
+            assert (await fc.keepalive())["code"] == 0
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
+def test_a_focus_that_is_refused_is_not_asked_for_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(game_session, "FOCUS_ANSWER_TIMEOUT", 0.1)
+
+    async def run():
+        rx, fc = await _start_a_game(tmp_path, lambda fc: setattr(fc, "focus_refuse", 9), focus_game=True)
+        try:
+            await wait_for(lambda: rx.log.counts.get("game_focus_failed", 0) == 1)
+            failed = next(r for r in rx.log.records if r["event"] == "game_focus_failed")
+            assert (failed["code"], failed["error_message"]) == (9, "refused by the lab controller")
+            await asyncio.sleep(0.3)
+            assert fc.focus_requests == ["game"] and _focus_requests_sent(rx) == 1
+            assert single(rx).session["game"]["focus"] == "menu" and fc.focus == "menu"
+            # the input is the display link's, as it was
+            assert fc.send_input_rpc(buttons=A, lx=1234)
+            await wait_for(lambda: _input(rx) == GamepadState(buttons=A, lx=1234))
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run())
+
+
+def test_the_focus_is_the_displays_again_when_the_game_session_closes(tmp_path):
+    """A game session that ends takes the game's focus with it. A request that was still waiting
+    for its answer is not sent again, and an OK that comes after all finds no game to have it."""
+
+    async def run(sub: str, answered: bool):
+        (tmp_path / sub).mkdir()
+        lose = 0 if answered else 99
+        rx, fc = await _start_a_game(
+            tmp_path / sub, lambda fc: setattr(fc, "focus_lose_requests", lose), focus_game=True
+        )
+        try:
+            cs = single(rx)
+            g = cs.session["game"]
+            await wait_for(lambda: (g["focus"] == "game") if answered else _focus_requests_sent(rx) == 1)
+            asked = next(r for r in rx.log.records if r["event"] == "game_focus_requested")
+            assert answered or cs.game._focus_watch is not None
+            fc.close_game()
+            await wait_for(lambda: g["state"] == "game-closed")
+            assert g["focus"] == "menu" and not cs.game.focused
+            assert cs.game._focus_watch is None and cs.game._focus_asked is None  # nothing is asked again
+            cs.game.on_focus_game_response(asked["ticket"], {"code": 0})
+            assert g["focus"] == "menu" and not cs.game.focused
+            late = [r for r in rx.log.records if r["event"] == "game_focus_late"]
+            assert [(r["ticket"], r["game_state"]) for r in late] == [(asked["ticket"], "game-closed")]
+        finally:
+            fc.close()
+            await rx.stop()
+
+    asyncio.run(run("answered", True))
+    asyncio.run(run("waiting", False))
+
+
+@pytest.mark.parametrize("key_given", [False, True])
+def test_focus_game_switches_start_game_on(tmp_path, key_given):
+    """The focus is a running game's to have: --focus-game alone starts the game, as --gamepad does,
+    and leaves a key that was given as it is."""
+
+    async def run():
+        rx = make_receiver(tmp_path, focus_game=True, start_game="mine" if key_given else None)
+        await rx.start()
+        try:
+            assert rx.cfg.start_game == ("mine" if key_given else "auto")
+            assert rx.log.counts.get("focus_start_game", 0) == (0 if key_given else 1)
+            ready = next(r for r in rx.log.records if r["event"] == "ready")
+            assert ready["focus_game"] is True and ready["start_game"] == rx.cfg.start_game
+        finally:
             await rx.stop()
 
     asyncio.run(run())

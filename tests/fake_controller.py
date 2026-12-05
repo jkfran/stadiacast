@@ -169,6 +169,14 @@ class FakeController:
         self.start_game_requests: list[dict] = []  # DisplayToController #8 StartGame {ticket, key, number}
         self._start_game_held: int | None = None  # ticket whose reply waits for GAME_STARTED / GAME_STOPPED
         self.app_state = "browse"  # browse | starting_game | in_game (the Yeti app)
+        # Where the app sends the input: to the display link (menu), or, once the display has said
+        # that the game has the focus, to the game session (game).
+        self.focus = "menu"
+        self.focus_requests: list[str] = []  # every focus request heard, "game" or "menu"
+        self.focus_refuse = 0  # answer the next focus request with this error code, once
+        self.focus_refuse_again = 0  # answer a request for the focus that is there already with this error code
+        self.focus_lose_requests = 0  # so many of the next requests are lost on their way: not heard, not answered
+        self.focus_lose_answers = 0  # so many of the next are heard, and their answers lost
         # Game-streaming session (GothamRtcSession): a second connection with a fresh certificate
         # per session, its own UDP flow and ICE/DTLS, controller = DTLS client.
         self.game_endpoint: RtcEndpoint | None = None
@@ -299,6 +307,8 @@ class FakeController:
                 self._on_set_audio_mode(rpc["ticket"])
             elif msg.HasField("set_microphone"):
                 self._on_set_microphone(rpc["ticket"], msg.set_microphone.value)
+            elif msg.HasField("focus_game") or msg.HasField("focus_menu"):
+                self._on_focus(rpc["ticket"], "game" if msg.HasField("focus_game") else "menu")
             else:
                 self.endpoint.send_wire(
                     WIRE_ID_DC_RPC_CONTROLLER,
@@ -370,6 +380,32 @@ class FakeController:
         frame = payload if payload is not None else MIC_FRAME
         packet = build_rtp(111, self._mic_seq, ts, MIC_SSRC, frame, False, [(6, b"\xff")])
         return self.endpoint.send_rtp_packet(packet)
+
+    def _on_focus(self, ticket: int, focus: str) -> None:
+        """DisplayToController focus_game / focus_menu: a running game takes the focus or gives
+        it back, and the answer is an empty response; without a game the request is refused. The
+        request is one datagram and so is its answer: ``focus_lose_requests`` and
+        ``focus_lose_answers`` lose the next ones, ``focus_refuse`` answers one with that error, and
+        ``focus_refuse_again`` every request for the focus that is there already."""
+        if self.focus_lose_requests:
+            self.focus_lose_requests -= 1
+            return
+        self.focus_requests.append(focus)
+        p = self.protos
+        if self.focus_refuse:
+            response = p.rpc_response(ticket, code=self.focus_refuse, message="refused by the lab controller")
+            self.focus_refuse = 0
+        elif self.app_state != "in_game":
+            response = p.rpc_response(ticket, code=p.enum("gotham.rpc.StatusCode", "FAILED_PRECONDITION"), message="")
+        elif focus == self.focus and self.focus_refuse_again:
+            response = p.rpc_response(ticket, code=self.focus_refuse_again, message="the focus is there already")
+        else:
+            self.focus = focus
+            response = p.rpc_response(ticket)
+        if self.focus_lose_answers:
+            self.focus_lose_answers -= 1
+            return
+        self.endpoint.send_wire(WIRE_ID_DC_RPC_CONTROLLER, response)
 
     def _on_start_game(self, ticket: int, req) -> None:
         """StartGame in READY: the app moves from BROWSE to STARTING_GAME and holds the reply
@@ -527,6 +563,13 @@ class FakeController:
         if not ok:
             raise RuntimeError("game session not connected")
         return self.seq
+
+    def close_game(self) -> None:
+        """The game session ends: the DTLS close on its flow, and nothing more there. The display
+        link stays up."""
+        dtls = self.game_endpoint.dtls
+        dtls.conn.shutdown()
+        self.game_endpoint._send_dtls(dtls._drain())
 
     def send_game_rpc(self, wire_id: int, ticket: int = 1) -> bool:
         """An RpcRequest (empty payload) on the game session's RPC channel."""

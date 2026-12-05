@@ -136,8 +136,10 @@ link's own reports alone, the ones whose buttons are mapped.
 **`GameSession`** is the game phase of one controller: it sends `StartGame`, answers the
 `InitializationRequest` the controller proxies through the display link, runs the second
 ICE/DTLS endpoint, decodes input on sub-channel `0x66` and drives the rumble motors with the
-haptics-watchdog refresh. It talks to its controller through `ctl.send_rpc`, `ctl.mark_input`
-and `ctl.emit_input_event`.
+haptics-watchdog refresh. With `--focus-game` it asks for the game's focus once the game has
+started (`send_focus_game`); the request is one datagram, so it is sent again when no answer
+comes within a second, four times in all. It talks to its controller through `ctl.send_rpc`,
+`ctl.mark_input` and `ctl.emit_input_event`.
 
 **`VirtualGamepads`** (`--gamepad`) belongs to the `Receiver`, which hands it every input event
 it publishes (`publish_event`), from the display link and the game session alike
@@ -258,7 +260,8 @@ RTP to callbacks. Callbacks are isolated: an exception in one is logged, the soc
    `input` events.
 7. **Game session.** With `--start-game` the session sends `StartGame` once READY; the
    controller signals the second session through the display link, `GameSession` answers with
-   its endpoint, the controller connects, and from then on input and rumble flow there too.
+   its endpoint, the controller connects, and from then on rumble flows there. The input stays
+   on the display link until the game has the focus, which `--focus-game` asks for.
 8. **Reboot.** A controller that boots again is matched to its existing session by id (or
    token, or address); the session resets its per-boot state and keeps its label and ports.
 
