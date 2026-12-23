@@ -573,6 +573,22 @@ def microphone_notice(cfg: Config, heard_as: str | None, note: str | None = None
     return "".join(line + "\n" for line in lines)
 
 
+def settings_notice(cfg: Config) -> str:
+    """The lines of the start that name an option a controller needs and this start does not have,
+    or nothing. A lab receiver (``--self-signed``) gets none: no controller takes its certificate."""
+    if cfg.self_signed:
+        return ""
+    lines = []
+    if cfg.preset is None:
+        lines.append("add --preset live: without it the settings are not the ones proven with a controller.")
+    if cfg.dns_upstream is None:
+        lines.append(
+            "add --dns-upstream with your router's address: without it no DNS server runs here, and a controller "
+            "finds this receiver only if the network's own DNS server points to it."
+        )
+    return "".join(line + "\n" for line in lines)
+
+
 async def amain(cfg: Config) -> int:
     receiver = Receiver(cfg)
     stop = receiver.stop_requested  # Ctrl-C, SIGTERM, a terminal that closes, or POST /_shutdown
@@ -596,6 +612,7 @@ async def amain(cfg: Config) -> int:
             f"\nstadiacast {__version__} ready: https :{receiver.http.https_port}  http {receiver.http.http_ports}  "
             f"udp {cfg.advertise_ip}:{cfg.udp_port}/{cfg.game_udp_port} (+2 per controller)  logs {cfg.log_dir}\n"
             + microphone_notice(cfg, heard_as, note)
+            + settings_notice(cfg)
             + "wake the controller(s) now; Ctrl-C to stop.\n",
             flush=True,
         )

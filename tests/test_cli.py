@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import signal
 import socket
 import subprocess
@@ -20,7 +21,8 @@ from stadiacast.config import PRESETS, Config
 from stadiacast.errors import SetupError
 from stadiacast.helpers import DNS_SINK, HELPERS, SNTP_SERVER, helper_command
 
-SRC = str(Path(__file__).resolve().parents[1] / "src")
+ROOT = Path(__file__).resolve().parents[1]
+SRC = str(ROOT / "src")
 
 
 def test_preset_live_is_the_proven_configuration_and_flags_override_it():
@@ -337,6 +339,55 @@ def test_the_start_names_the_device_a_program_chooses(tmp_path):
     noted = said(cable, '"CABLE Input" is also the computer\'s sound output', mic="ptt", mic_device="")
     assert noted.splitlines()[1] == '"CABLE Input" is also the computer\'s sound output.'
     assert said(None) == ""
+
+
+@pytest.mark.parametrize(
+    ("argv", "missing"),
+    [
+        (["--preset", "live", "--dns-upstream", "192.0.2.1"], []),
+        (["--preset", "live"], ["--dns-upstream"]),
+        (["--dns-upstream", "192.0.2.1"], ["--preset live"]),
+        (["--gamepad", "vigem"], ["--preset live", "--dns-upstream"]),
+        (["--self-signed"], []),  # a lab receiver: no controller takes its certificate
+    ],
+)
+def test_the_start_names_the_options_a_controller_needs(argv, missing):
+    said = cli.settings_notice(parse_args(argv))
+    assert re.findall(r"^add (--preset live|--dns-upstream)\b", said, re.MULTILINE) == missing
+    assert said.count("\n") == len(missing)
+
+
+def test_what_is_missing_is_said_before_the_controller_is_woken(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # away from a checkout's own certs/: the built-in credential serves
+    cfg = lab_config(tmp_path, cert=DEFAULT_CERT, key=DEFAULT_KEY, cert_given=False, self_signed=False)
+    notice = cli.settings_notice(cfg)
+    assert "--preset live" in notice
+
+    async def run() -> str:
+        task = asyncio.get_running_loop().create_task(cli.amain(cfg))
+        out = ""
+        for _ in range(200):
+            out += capsys.readouterr().out
+            if "Ctrl-C to stop" in out:
+                break
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return out
+
+    assert f"{notice}wake the controller(s) now" in asyncio.run(run())
+
+
+def test_a_command_copied_from_the_readme_has_what_a_controller_needs():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    commands = re.findall(r"^stadiacast (-.*)", readme, re.MULTILINE)
+    to_add = re.findall(r"^\| `(--[^`]+)` \|", readme, re.MULTILINE)  # the tables of options for one of those commands
+    assert commands and to_add
+    for command in commands:
+        assert cli.settings_notice(parse_args(shlex.split(command, comments=True))) == "", command
+    for options in to_add:
+        parse_args(shlex.split(options))
 
 
 def test_a_start_that_fails_stops_what_it_started_and_reports_the_port(tmp_path, capsys):

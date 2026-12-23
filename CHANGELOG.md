@@ -6,12 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The start names an option that a controller needs and the command left out: `--preset live`,
+  the settings proven with a controller, and `--dns-upstream`, without which no DNS server runs.
+
 ### Fixed
 - On macOS, OpenJoystickDriver, the app that `--gamepad ojd` needs, has moved to
   [GitLab](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver), and the links to it led
   nowhere. The README and the receiver's own message name the new address. Its current releases
   need macOS 13; a copy that is already installed goes on working. The README also says which
   programs read which `--gamepad-profile`: for Steam it is `sdl-compatible`.
+- The README's examples for the headset, the microphone, `--focus-game` and the gamepad on
+  Windows left out those two options, so a controller did not connect, or switched itself off
+  again, with a command copied as it was.
 
 ## [1.4.1] - 2026-12-05
 

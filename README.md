@@ -172,20 +172,21 @@ the game has the focus: the sticks, the triggers and a game's buttons then come 
 session instead. The option is new and off by default:
 
 ```sh
-stadiacast --gamepad vigem --focus-game
+stadiacast --preset live --dns-upstream 192.168.1.1 --gamepad vigem --focus-game
 ```
 
 ## Headset audio
 
 The receiver can play sound on a headset plugged into the controller. ffmpeg with libopus
-encodes every source, so it has to be on `PATH`:
+encodes every source, so it has to be on `PATH`. Add one of these to the command of the
+[quick start](#quick-start):
 
-```sh
-stadiacast --audio-source tone          # 440 Hz, proves the path without any audio setup
-stadiacast --audio-source file:x.ogg    # anything ffmpeg can decode
-stadiacast --audio-source system        # what this computer plays
-stadiacast --audio-source device:NAME   # one capture device; --audio-devices lists them
-```
+| option | what the headset plays |
+|---|---|
+| `--audio-source tone` | 440 Hz, which tries the path without any audio setup |
+| `--audio-source file:x.ogg` | a file, anything ffmpeg can decode |
+| `--audio-source system` | what this computer plays |
+| `--audio-source device:NAME` | one capture device; `--audio-devices` lists them |
 
 The stream starts once the display link reaches READY. `--audio-bitrate` sets the Opus bitrate
 (64 kbit/s by default), `--audio-application` favours delay (`lowdelay`, the default) or
@@ -210,13 +211,14 @@ install libportaudio2`). How the stream rides the display link is in
 
 The receiver can make a controller's microphone a microphone of this computer, for a voice
 chat or any program that records, and it can record it into files. As a device it is decoded
-by ffmpeg, which has to be on `PATH`:
+by ffmpeg, which has to be on `PATH`. Add one of these to the command of the
+[quick start](#quick-start):
 
-```sh
-stadiacast --mic ptt --mic-device       # a microphone while the Assistant button is held
-stadiacast --mic on --mic-device        # for as long as the controller is connected
-stadiacast --mic ptt --mic-record       # recorded into the run directory instead
-```
+| options | the controller's microphone |
+|---|---|
+| `--mic ptt --mic-device` | a microphone while the Assistant button is held |
+| `--mic on --mic-device` | a microphone for as long as the controller is connected |
+| `--mic ptt --mic-record` | recorded into the run directory while the button is held |
 
 `--mic` says when the microphone is on, `--mic-device` and `--mic-record` where its sound
 goes, and both can be given. Between two holds of the button the device is silent, like a
@@ -266,7 +268,7 @@ start: with `ptt`, speak once the light blinks, and a press shorter than that ca
 the receiver's PC:
 
 ```sh
-stadiacast --gamepad vigem              # one virtual pad per controller
+stadiacast --preset live --dns-upstream 192.168.1.1 --gamepad vigem
 ```
 
 Only a driver can create a device that Windows and its games see as a controller, so this
