@@ -38,10 +38,10 @@ system while it runs, and A, the left stick and the left trigger are what it pre
 
 ## Tests
 
-`uv run pytest` runs in about 20 seconds and needs no hardware. `tests/fake_controller.py`
-reproduces the firmware's network behaviour, so the end-to-end tests exercise the real code
-path: HTTPS boot, discovery RPCs, GMsg, signaling, STUN, DTLS, the display RPC state machine,
-input on both channels, the game session, rumble and the haptics watchdog.
+`uv run pytest` needs no hardware. `tests/fake_controller.py` reproduces the firmware's network
+behaviour, so the end-to-end tests exercise the real code path: HTTPS boot, discovery RPCs,
+GMsg, signaling, STUN, DTLS, the display RPC state machine, input on both channels, the game
+session, rumble and the haptics watchdog.
 
 - A change in protocol behaviour comes with a test against the fake controller. When the fake
   does not model the behaviour yet, teach it first (it is the written-down version of what
