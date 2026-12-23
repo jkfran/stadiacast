@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-23
+
+The driver of the macOS gamepad can be found again, at its new address, and the README's
+commands have everything a controller needs.
+
 ### Changed
 - The start names an option that a controller needs and the command left out: `--preset live`,
   the settings proven with a controller, and `--dns-upstream`, without which no DNS server runs.
@@ -338,7 +343,8 @@ confirmed against real controllers running the last Wi-Fi firmware, `ota.282115`
   security policy, code of conduct.
 - MIT License, with a `NOTICE` for the three protobuf schemas reproduced from the firmware.
 
-[Unreleased]: https://github.com/jkfran/stadiacast/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/jkfran/stadiacast/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/jkfran/stadiacast/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/jkfran/stadiacast/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/jkfran/stadiacast/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/jkfran/stadiacast/compare/v1.2.1...v1.3.0
