@@ -10,13 +10,22 @@ repos:
         args: ["--maxkb=512"]
       - id: check-merge-conflict
       - id: detect-private-key
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.3
+  - repo: local  # the versions uv.lock pins, the ones make check and CI run
     hooks:
       - id: ruff-check
-        args: ["--fix"]
+        name: ruff check
+        entry: uv run ruff check --fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
       - id: ruff-format
-  - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.11.0.1
-    hooks:
+        name: ruff format
+        entry: uv run ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
       - id: shellcheck
+        name: shellcheck
+        entry: uv run --group lint shellcheck
+        language: system
+        types: [shell]

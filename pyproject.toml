@@ -50,6 +50,7 @@ dev = [
   "mypy>=1.16",
   "types-protobuf>=7.34.1",
 ]
+lint = ["shellcheck-py>=0.12"]  # apart from dev, which every uv sync installs: Linux on ARM has no wheel of it
 release = ["pyinstaller>=6.11"]  # the standalone executables (make exe, the Release workflow)
 
 [project.urls]

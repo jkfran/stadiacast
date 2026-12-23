@@ -85,7 +85,7 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
-      - run: shellcheck tools/*.sh
+      - run: uv run --group lint shellcheck tools/*.sh
 
   package:
     name: build and install the wheel

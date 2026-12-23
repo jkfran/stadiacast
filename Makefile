@@ -2,7 +2,6 @@
 # extras installed, exactly like CI; set UV= to run the tools from an activated virtualenv
 # instead (make UV= test).
 UV ?= uv run --all-extras
-UVX ?= uvx
 
 .PHONY: help sync test coverage lint format typecheck schemas schemas-check build exe check start stop clean
 
@@ -21,7 +20,7 @@ coverage:        ## run the test suite with a line and branch coverage report
 lint:            ## ruff check, formatting check and shellcheck on tools/
 	$(UV) ruff check .
 	$(UV) ruff format --check .
-	$(UVX) --from shellcheck-py shellcheck tools/*.sh
+	uv run --all-extras --group lint shellcheck tools/*.sh
 
 format:          ## fix lint and formatting in place
 	$(UV) ruff check --fix .

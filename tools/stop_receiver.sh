@@ -15,7 +15,7 @@ stale=0
 # is_a PID PATTERN: PID is a running process whose command line matches PATTERN
 is_a() {
   case $1 in '' | *[!0-9]*) return 1 ;; esac
-  ps -p "$1" -o command= 2>/dev/null | grep -Eq -- "$2"
+  grep -Eq -- "$2" <<< "$(ps -p "$1" -o command= 2>/dev/null)"
 }
 
 # stop_pid PID: SIGTERM, then SIGKILL when it is still there after 15 s
