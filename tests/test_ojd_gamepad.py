@@ -14,7 +14,14 @@ from stadiacast.cli import parse_args
 from stadiacast.config import Config
 from stadiacast.errors import SetupError
 from stadiacast.gamepad import Button, GamepadState
-from stadiacast.ojd_gamepad import MAX_PENDING, TRIGGER_EDGES_QUEUED, OJDPad, find_ojd, to_ojd_frame
+from stadiacast.ojd_gamepad import (
+    MAX_PENDING,
+    RELEASES_URL,
+    TRIGGER_EDGES_QUEUED,
+    OJDPad,
+    find_ojd,
+    to_ojd_frame,
+)
 from stadiacast.virtual_gamepad import VirtualGamepads
 from tests.helpers import no_log
 
@@ -339,8 +346,10 @@ def test_flags_discovery_and_platform_error(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr("stadiacast.ojd_gamepad.shutil.which", lambda _: None)
     monkeypatch.setattr(Path, "is_file", lambda _: False)
-    with pytest.raises(SetupError, match="signed app"):
+    with pytest.raises(SetupError, match="signed app") as missing:
         find_ojd()
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert str(missing.value).endswith(RELEASES_URL) and f"]({RELEASES_URL})" in readme
 
 
 def test_feedback_that_cannot_be_read_costs_a_rumble_and_not_the_pad(feed):

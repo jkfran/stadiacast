@@ -3,8 +3,9 @@
 The signed OJD app owns the HID entitlement. Each pad owns a persistent CLI process;
 pipe I/O stays on worker threads, away from the receiver's asyncio loop. Idle state
 is repeated to keep feedback exchanges timely: OJD's own 500 ms idle heartbeat is
-too slow for a browser's renewed 100 ms rumble effects. The protocol used here is
-the MIT-licensed 0.6.0-alpha.1 release.
+too slow for a browser's renewed 100 ms rumble effects. The timing here is what the
+0.6.0-alpha.1 release needs. Later ones speak the same protocol and need less of it:
+rumble comes at once, and only a frame that changes a button is held for its 8 ms.
 """
 
 from __future__ import annotations
@@ -24,10 +25,10 @@ from stadiacast.errors import SetupError
 from stadiacast.gamepad import GamepadState
 
 #: What ``ojd virtual feed --as`` takes. The default is the one Apple's GameController framework,
-#: Chrome and SDL2 take input from.
+#: Chrome and SDL2 take input from; Steam and SDL 3 read the second.
 PROFILES = ("game-controller-compatible", "sdl-compatible", "generic")
 DEFAULT_PROFILE = PROFILES[0]
-RELEASE_URL = "https://github.com/xsyetopz/OpenJoystickDriver/releases/tag/0.6.0-alpha.1"
+RELEASES_URL = "https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases"
 MAX_PENDING = 32
 #: How many reports may wait while a trigger's press and its release are still queued one after
 #: the other. A tap is two of them. With that many waiting, a trigger that goes on changing
@@ -72,7 +73,7 @@ def find_ojd(executable: str = "") -> str:
         path = directory / "OpenJoystickDriver.app/Contents/MacOS/OpenJoystickDriver"
         if path.is_file() and os.access(path, os.X_OK):
             return str(path)
-    raise SetupError(f"--gamepad ojd needs OpenJoystickDriver; install its signed app from {RELEASE_URL}")
+    raise SetupError(f"--gamepad ojd needs OpenJoystickDriver; install its signed app from {RELEASES_URL}")
 
 
 def to_ojd_frame(xinput: Mapping[str, int]) -> dict[str, Any]:

@@ -290,41 +290,38 @@ that is free, and `/_status` lists the pads under `gamepads`.
 ## Virtual gamepad (macOS)
 
 `--gamepad ojd` turns each controller into an Xbox controller for the games on a Mac, through
-[OpenJoystickDriver](https://github.com/xsyetopz/OpenJoystickDriver), an app that publishes
-virtual gamepads on macOS 12 and later:
+[OpenJoystickDriver](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver), an app that
+publishes virtual gamepads on macOS 13 and later:
 
 ```sh
 stadiacast --preset live --dns-upstream 192.168.1.1 --gamepad ojd
 ```
 
-It needs one extra install, once: put
-[OpenJoystickDriver 0.6.0-alpha.1](https://github.com/xsyetopz/OpenJoystickDriver/releases/tag/0.6.0-alpha.1)
-into Applications, open it, and allow it under System Settings → Privacy & Security →
-Accessibility, and under Input Monitoring when macOS lists it there. That release is the one
-this output is written for, and the last one under the MIT license; later ones are for
-noncommercial use only. The driver is alpha software and this output is new, so expect rough
-edges.
+It needs one extra install, once: download the `.dmg` of its
+[latest release](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases), put the
+app into Applications, open it, and allow the permissions its setup asks for. This output is
+new, so expect rough edges.
 
 The app has to be running. The receiver finds it in Applications, or its `ojd` command on
 `PATH`, or the executable `--ojd-path` names. A pad that cannot start, or stops, shows the
 driver's own message under `gamepads` in `/_status` and in a `gamepad_failed` record of the
 log; the controller's next boot tries again.
 
-`--gamepad-profile` chooses what the pad says it is:
+`--gamepad-profile` chooses what the pad says it is, and with it which programs read it:
 
-| profile | the pad |
-|---|---|
-| `game-controller-compatible`, the default | an Xbox Wireless Controller. Apple's GameController framework, Chrome and SDL2 take its input, and Chrome and SDL2 send it rumble |
-| `sdl-compatible` | an Xbox Adaptive Controller |
-| `generic` | a plain HID gamepad without rumble, for a program with bindings of its own |
+| profile | the pad | read by |
+|---|---|---|
+| `game-controller-compatible`, the default | an Xbox controller on Bluetooth | games that use Apple's GameController framework, and browsers |
+| `sdl-compatible` | an Xbox controller on USB | Steam, emulators, CrossOver and most other games |
+| `generic` | a plain gamepad without rumble | programs with bindings of their own |
 
-Try the other two when a game does not take the default.
+Try another one when a game does not take the pad.
 
 Buttons, sticks and triggers map as on Windows, with the same deadzones (`--gamepad-deadzone
 off` for raw sticks). The Stadia button is the guide button, and what macOS does on it is set
 in System Settings → Game Controllers. The game's rumble comes back to the controller through
 the game session, which `--gamepad` starts for that reason. Every controller is a pad of its
-own, up to the four the driver allows, and `/_status` lists them under `gamepads`.
+own, and `/_status` lists them under `gamepads`.
 
 ## Virtual gamepad (Linux)
 
