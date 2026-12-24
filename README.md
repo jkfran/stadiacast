@@ -314,7 +314,7 @@ log; the controller's next boot tries again.
 | profile | the pad | read by |
 |---|---|---|
 | `sdl-compatible`, the default | an Xbox controller | Steam, emulators and other games built on SDL, Chrome, and games that use Apple's GameController framework |
-| `game-controller-compatible` | an Xbox controller | the same programs, except Steam and others built on SDL 3 |
+| `game-controller-compatible` | an Xbox controller | the same programs, except those built on SDL 3, which get no input from it |
 | `generic` | a plain gamepad without rumble | programs with bindings of their own |
 
 Try another one when a game does not take the pad.
