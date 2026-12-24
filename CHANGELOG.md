@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-24
+
+The macOS gamepad with the current OpenJoystickDriver: more games read it, and a press reaches
+them sooner.
+
 ### Changed
 - On macOS, `--gamepad ojd` needs OpenJoystickDriver 0.8.0 or later, and says so at the start
   when it finds an older one. With it a press reaches the game up to 10 ms sooner: reports go to
@@ -351,7 +356,8 @@ confirmed against real controllers running the last Wi-Fi firmware, `ota.282115`
   security policy, code of conduct.
 - MIT License, with a `NOTICE` for the three protobuf schemas reproduced from the firmware.
 
-[Unreleased]: https://github.com/jkfran/stadiacast/compare/v1.4.2...HEAD
+[Unreleased]: https://github.com/jkfran/stadiacast/compare/v1.4.3...HEAD
+[1.4.3]: https://github.com/jkfran/stadiacast/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/jkfran/stadiacast/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/jkfran/stadiacast/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/jkfran/stadiacast/compare/v1.3.0...v1.4.0
