@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from stadiacast.dualsense_gamepad import DualSensePad
 from stadiacast.errors import SetupError
 from stadiacast.gamepad import XINPUT_LEFT_DEADZONE, XINPUT_RIGHT_DEADZONE, GamepadState
-from stadiacast.ojd_gamepad import OJDPad, find_ojd
+from stadiacast.ojd_gamepad import OJDPad, check_version, find_ojd
 from stadiacast.uhid_gamepad import UhidPad
 from stadiacast.uhid_gamepad import check_available as check_uhid_available
 from stadiacast.uinput_gamepad import UinputPad, check_available
@@ -301,6 +301,7 @@ class VirtualGamepads:
             if sys.platform != "darwin":
                 raise SetupError("--gamepad ojd is macOS only: it uses the signed OpenJoystickDriver app")
             executable = find_ojd(cfg.ojd_path)
+            check_version(executable)
             return cls(cfg, log, rx, lambda label: OJDPad(label, executable, cfg.gamepad_profile), kind="ojd")
         if cfg.gamepad == "uinput":
             check_available()  # the wrong system, no uinput, or no right to open it: said at start

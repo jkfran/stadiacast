@@ -299,7 +299,7 @@ publishes virtual gamepads on macOS 13 and later:
 stadiacast --preset live --dns-upstream 192.168.1.1 --gamepad ojd
 ```
 
-It needs one extra install, once: download the `.dmg` of its
+It needs one extra install, once, OpenJoystickDriver 0.8.0 or later: download the `.dmg` of the
 [latest release](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases), put the
 app into Applications, open it, and allow the permissions its setup asks for. This output is
 new, so expect rough edges.

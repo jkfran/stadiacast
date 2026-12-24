@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- On macOS, `--gamepad ojd` needs OpenJoystickDriver 0.8.0 or later, and says so at the start
+  when it finds an older one. With it a press reaches the game up to 10 ms sooner: reports go to
+  the driver as they come, without the pace that older releases needed.
+
 ## [1.4.2] - 2026-12-23
 
 The driver of the macOS gamepad can be found again, at its new address, and the README's

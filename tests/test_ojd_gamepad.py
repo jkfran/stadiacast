@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import threading
 import time
@@ -16,9 +17,11 @@ from stadiacast.errors import SetupError
 from stadiacast.gamepad import Button, GamepadState
 from stadiacast.ojd_gamepad import (
     MAX_PENDING,
+    OLDEST,
     RELEASES_URL,
     TRIGGER_EDGES_QUEUED,
     OJDPad,
+    check_version,
     find_ojd,
     to_ojd_frame,
 )
@@ -44,9 +47,6 @@ from pathlib import Path
 frames = Path(sys.argv[1])
 exit_file = frames.with_suffix('.exit')
 feedback_file = frames.with_suffix('.feedback')
-poll_file = frames.with_suffix('.poll')
-pending = []
-lock = threading.Lock()
 def control():
     last = ''
     while True:
@@ -58,11 +58,7 @@ def control():
         except OSError:  # not there yet, or on Windows being replaced right now
             value = ''
         if value and value != last:
-            if poll_file.exists():
-                with lock:
-                    pending.append(value)
-            else:
-                print(value, flush=True)
+            print(value, flush=True)
             last = value
         time.sleep(0.005)
 threading.Thread(target=control, daemon=True).start()
@@ -70,10 +66,6 @@ for line in sys.stdin:
     json.loads(line)
     with frames.open('a') as f:
         f.write(line)
-    with lock:
-        for value in pending:
-            print(value, flush=True)
-        pending.clear()
 """
     )
     import stadiacast.ojd_gamepad as module
@@ -186,6 +178,32 @@ def test_brief_button_and_trigger_taps_reach_pipe_in_order(feed):
     assert command[-2:] == ["--as", "sdl-compatible"] and "--json" in command
 
 
+def test_reports_are_written_as_they_come(feed):
+    """Nothing is held back for the feed's sake: 30 button changes are out in well under the
+    300 ms that a pause of 10 ms after each would take. The best of three, for a busy machine."""
+    pad, path = feed()
+
+    def burst():
+        written = len(path.read_text().splitlines())
+        started = time.monotonic()
+        for n in range(30):
+            pad.apply(GamepadState(buttons=int(Button.B if n % 2 else Button.A)).to_xinput())
+        eventually(lambda: len(path.read_text().splitlines()) == written + 30)
+        return time.monotonic() - started
+
+    assert min(burst() for _ in range(3)) < 0.15
+
+
+def test_a_report_is_written_once_and_holds_until_the_next(feed):
+    """The driver keeps the last frame and hands rumble over by itself, so a controller at rest,
+    or with a button held, gives it nothing to read."""
+    pad, path = feed()
+    pad.apply(GamepadState(buttons=int(Button.A), lx=20000).to_xinput())
+    eventually(lambda: len(path.read_text().splitlines()) == 2)
+    time.sleep(0.15)
+    assert [json.loads(line)["buttons"] for line in path.read_text().splitlines()] == [[], ["South"]]
+
+
 def test_stick_flood_coalesces_and_button_overflow_fails_explicitly(feed):
     pad, _ = feed()
     with pad._condition:  # prevent the consumer from draining while we simulate a burst
@@ -275,42 +293,33 @@ def test_exit_between_reports_reports_permission_error_and_reaps_process(feed):
     pad.close()  # idempotent even after the child died
 
 
-def test_idle_held_input_keeps_rumble_renewals_flowing_without_pulsing(feed):
-    """OJD exchanges feedback on frames; an idle CLI otherwise batches it at 500 ms.
-
-    Simulate a game's bounded effects, each renewed before it ends (Chrome renews its
-    100 ms ones every 100 ms; these last longer, so that a slow machine running the
-    test does not let one lapse). With no new physical input, the motor must stay on
-    and the held A button must stay held.
-    """
+def test_a_rumble_renewed_as_it_ends_does_not_pulse(feed):
+    """A game may renew a bounded effect only as the last one ends (Chrome renews its 100 ms ones
+    every 100 ms), and the renewal takes a moment to arrive. These last longer, so that a slow
+    machine running the test does not let one lapse."""
     pad, path = feed()
-    path.with_suffix(".poll").touch()
-    pad.apply(GamepadState(buttons=int(Button.A), lx=20000).to_xinput())
-    eventually(lambda: reports(path)[-1]["buttons"] == ["South"])
     rumbles = []
     pad.on_rumble(lambda left, right: rumbles.append((left, right)))
-    for index in range(5):
+    for sequence in range(5):
         publish_feedback(
             path,
             {
                 "type": "SetRumble",
                 "intensities": {"lowFrequency": 65535},
                 "durationMilliseconds": 400,
-                "sequence": index,
+                "sequence": sequence,
             },
         )
-        eventually(lambda index=index: len(rumbles) > index)
-        assert all(value == (255, 0) for value in rumbles)
+        eventually(lambda sequence=sequence: len(rumbles) > sequence)
         time.sleep(0.1)
-    assert all(value == (255, 0) for value in rumbles)
-    assert reports(path)[-1]["buttons"] == ["South"]
+    assert rumbles == [(255, 0)] * 5
+    assert pad._rumble_timer.interval == pytest.approx(0.4 + 0.04)  # what a renewal has to arrive in
     publish_feedback(path, {"type": "StopRumble"})
     eventually(lambda: rumbles[-1] == (0, 0))
 
 
 def test_a_lost_bounded_rumble_renewal_still_expires(feed):
     pad, path = feed()
-    path.with_suffix(".poll").touch()
     rumbles = []
     pad.on_rumble(lambda left, right: rumbles.append((left, right)))
     publish_feedback(
@@ -350,6 +359,51 @@ def test_flags_discovery_and_platform_error(tmp_path, monkeypatch):
         find_ojd()
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     assert str(missing.value).endswith(RELEASES_URL) and f"]({RELEASES_URL})" in readme
+    assert f"OpenJoystickDriver {'.'.join(map(str, OLDEST))} or later" in readme
+
+
+@pytest.mark.parametrize(
+    ("said", "refused"),
+    [
+        ("0.8.0+build.1.45.3.sha.1379031b4a75 (1.45.3)\n", None),
+        ("0.10.0\n", None),
+        ("1.0.0-beta.2\n", None),
+        ("a later release may say it in another way\n", None),
+        ("0.7.1+build.1.41.29\n", "0.7.1"),
+        ("0.6.0-alpha.1\n", "0.6.0-alpha.1"),
+    ],
+)
+def test_a_driver_that_is_too_old_is_named_at_the_start(monkeypatch, said, refused):
+    asked = []
+
+    def run(command, *, executable, **_):
+        asked.append((command, executable))
+        return subprocess.CompletedProcess(command, 0, stdout=said, stderr="")
+
+    monkeypatch.setattr("stadiacast.ojd_gamepad.subprocess.run", run)
+    monkeypatch.setattr("stadiacast.virtual_gamepad.find_ojd", lambda _: "/signed/app")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    cfg = Config(cert="x", key="y", gamepad="ojd")
+    if refused is None:
+        assert VirtualGamepads.create(cfg, no_log, None).kind == "ojd"
+    else:
+        with pytest.raises(SetupError) as error:
+            VirtualGamepads.create(cfg, no_log, None)
+        assert f"needs OpenJoystickDriver 0.8.0 or later, and /signed/app is {refused};" in str(error.value)
+        assert str(error.value).endswith(RELEASES_URL)
+    assert asked == [(["ojd", "--version"], "/signed/app")]
+
+
+def test_a_driver_that_does_not_run_or_answer_is_a_setup_error(tmp_path, monkeypatch):
+    with pytest.raises(SetupError, match="cannot start OpenJoystickDriver"):
+        check_version(str(tmp_path / "missing"))
+
+    def hangs(command, *, timeout, **_):
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr("stadiacast.ojd_gamepad.subprocess.run", hangs)
+    with pytest.raises(SetupError, match="cannot start OpenJoystickDriver"):
+        check_version("/signed/app")
 
 
 def test_feedback_that_cannot_be_read_costs_a_rumble_and_not_the_pad(feed):

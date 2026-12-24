@@ -162,17 +162,16 @@ motor levels a game sets go to that controller's `GameSession`.
 The macOS pad (`ojd_gamepad.py`, `--gamepad ojd`) is a process: `ojd virtual feed`, the command
 line of the OpenJoystickDriver app, which holds the entitlement a virtual HID device needs.
 Each controller has one. Three threads keep its pipes off the event loop: one writes a JSON
-frame per line, at most every 10 ms, one reads the rumble commands the driver prints, and one
-keeps the last lines of its error output for the message when it ends. Reports queue in order;
-one that only moves a stick replaces the one waiting, and a button or trigger change never
-does. The driver's 0.6.0-alpha.1 hands rumble over when a frame arrives and otherwise every 500
-ms, so the held state is written again every 20 ms: a game that renews a 100 ms effect would
-pulse without it. Later releases hand it over at once. A rumble with a duration is stopped by a
-timer 40 ms past its end unless it was renewed. Sticks turn from XInput's Y-up to the driver's
-Y-down, and motor levels from 16 bits to the 8 the shared code takes. A feed that ends by
-itself says so through `on_error`, with no report needed to find out. `VirtualGamepads` closes
-a feed when its controller goes away, which unplugs the pad, and does it in a worker thread,
-since closing waits for the process.
+frame per line as the reports come, one reads the rumble commands the driver prints, and one
+keeps the last lines of its error output for the message when it ends. Reports that come while
+one is being written queue in order; one that only moves a stick replaces the one waiting, and
+a button or trigger change never does. The timing is the driver's: it shows a button change for
+at least 8 ms and hands rumble over at once. Releases before 0.8.0 are refused at the start. A
+rumble with a duration is stopped by a timer 40 ms past its end unless it was renewed. Sticks
+turn from XInput's Y-up to the driver's Y-down, and motor levels from 16 bits to the 8 the
+shared code takes. A feed that ends by itself says so through `on_error`, with no report needed
+to find out. `VirtualGamepads` closes a feed when its controller goes away, which unplugs the
+pad, and does it in a worker thread, since closing waits for the process.
 
 The Linux pad (`uinput_gamepad.py`, `--gamepad uinput`) is a device the receiver creates
 through `/dev/uinput`, with `ioctl` and the kernel's structures written out in the module, so

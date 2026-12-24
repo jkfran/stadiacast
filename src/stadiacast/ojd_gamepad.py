@@ -1,21 +1,20 @@
 """macOS virtual pads through OpenJoystickDriver's JSON-lines ``virtual feed`` CLI.
 
 The signed OJD app owns the HID entitlement. Each pad owns a persistent CLI process;
-pipe I/O stays on worker threads, away from the receiver's asyncio loop. Idle state
-is repeated to keep feedback exchanges timely: OJD's own 500 ms idle heartbeat is
-too slow for a browser's renewed 100 ms rumble effects. The timing here is what the
-0.6.0-alpha.1 release needs. Later ones speak the same protocol and need less of it:
-rumble comes at once, and only a frame that changes a button is held for its 8 ms.
+pipe I/O stays on worker threads, away from the receiver's asyncio loop. A report is
+written as it comes, and OJD does the timing: it shows a frame that changes a button
+for at least 8 ms, passes stick and trigger motion at once, and prints a game's rumble
+as the game asks for it. Releases before :data:`OLDEST` did not.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
-import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -29,20 +28,18 @@ from stadiacast.gamepad import GamepadState
 PROFILES = ("game-controller-compatible", "sdl-compatible", "generic")
 DEFAULT_PROFILE = PROFILES[0]
 RELEASES_URL = "https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases"
+#: The oldest OpenJoystickDriver this output is for.
+OLDEST = (0, 8, 0)
 MAX_PENDING = 32
 #: How many reports may wait while a trigger's press and its release are still queued one after
 #: the other. A tap is two of them. With that many waiting, a trigger that goes on changing
 #: between held and let go replaces the newest report instead: it cannot make the pad fall
 #: behind, and no button waits behind it.
 TRIGGER_EDGES_QUEUED = 4
-# OJD plays each frame for at least 8 ms. Pace writes to avoid building a stale
-# queue inside its CLI; our own queue coalesces stick motion, but retains edges.
-FRAME_INTERVAL = 0.01
-FEEDBACK_INTERVAL = 0.02
-# Renewals cross the CLI's exchange timer and a worker thread. Allow two feedback
-# intervals of jitter before expiring a bounded effect; explicit StopRumble is
-# still immediate. Losing feedback still stops the motors after a bounded time.
-RUMBLE_EXPIRY_GRACE = 2 * FEEDBACK_INTERVAL
+#: How long past its end a rumble with a duration goes on, in seconds. A game that renews one
+#: does it as the last one ends (Chrome's last 100 ms), and the renewal crosses a pipe and a
+#: thread: without this the motors would stop in between. A StopRumble stops them at once.
+RUMBLE_EXPIRY_GRACE = 0.04
 BUTTONS = {
     4: "Start",
     5: "Back",
@@ -76,6 +73,28 @@ def find_ojd(executable: str = "") -> str:
     raise SetupError(f"--gamepad ojd needs OpenJoystickDriver; install its signed app from {RELEASES_URL}")
 
 
+def check_version(executable: str) -> None:
+    """A :class:`SetupError` for a driver older than :data:`OLDEST`, with where to get the latest."""
+    try:
+        said = subprocess.run(
+            ["ojd", "--version"],
+            executable=executable,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=10,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise SetupError(f"cannot start OpenJoystickDriver: {e}") from e
+    version = re.match(r"(\d+)\.(\d+)\.(\d+)[^+\s]*", said)
+    if version is not None and tuple(int(n) for n in version.groups()) < OLDEST:
+        raise SetupError(
+            f"--gamepad ojd needs OpenJoystickDriver {'.'.join(map(str, OLDEST))} or later, and {executable} is "
+            f"{version[0]}; install the latest release from {RELEASES_URL}"
+        )
+
+
 def to_ojd_frame(xinput: Mapping[str, int]) -> dict[str, Any]:
     """XInput-layout state to OJD: positional buttons, Y down, normalized axes."""
     mask = xinput["wButtons"]
@@ -101,8 +120,8 @@ def to_ojd_frame(xinput: Mapping[str, int]) -> dict[str, Any]:
 def edge_key(state: Mapping[str, int]) -> tuple[int, bool, bool]:
     """What has to reach the pad in order: the buttons, and whether each trigger is held at all,
     so that a tap of either is played. How far a stick is pushed or a held trigger pulled may be
-    replaced in the queue by a newer report: reports can come more often than the feed plays
-    (:data:`FRAME_INTERVAL`), and of those values the newest is the one of use."""
+    replaced in the queue by a newer report: several can come at once, or while the feed takes
+    none, and of those values the newest is the one of use."""
     return state["wButtons"], state["bLeftTrigger"] > 0, state["bRightTrigger"] > 0
 
 
@@ -193,31 +212,15 @@ class OJDPad:
     def _write(self) -> None:
         stream = self._process.stdin
         assert stream is not None
-        next_frame = 0.0
-        last_state = GamepadState().to_xinput()
-        next_feedback = 0.0
         try:
             while True:
                 with self._condition:
-                    self._condition.wait_for(
-                        lambda: self._pending or self._closed or self._error,
-                        timeout=max(0, next_feedback - time.monotonic()),
-                    )
-                    if self._error or (self._closed and not self._pending):
+                    self._condition.wait_for(lambda: self._pending or self._closed or self._error)
+                    if self._error or not self._pending:
                         break
-                    delay = next_frame - time.monotonic()
-                    if delay > 0 and not self._closed:
-                        self._condition.wait(delay)
-                        continue
-                    # virtual feed exchanges feedback on input, otherwise only
-                    # every 500 ms. Re-submit the held state, never a neutral
-                    # heartbeat that would release a user's held buttons.
-                    state = self._pending.popleft() if self._pending else last_state
+                    state = self._pending.popleft()
                 stream.write(json.dumps(to_ojd_frame(state), separators=(",", ":")) + "\n")
                 stream.flush()
-                next_frame = time.monotonic() + FRAME_INTERVAL
-                next_feedback = time.monotonic() + FEEDBACK_INTERVAL
-                last_state = state
         except OSError:
             # The feedback reader waits for exit and includes the CLI's actual error.
             self._terminate()
