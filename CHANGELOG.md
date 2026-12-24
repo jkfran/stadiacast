@@ -10,6 +10,9 @@ All notable changes to this project are documented here. The format follows
 - On macOS, `--gamepad ojd` needs OpenJoystickDriver 0.8.0 or later, and says so at the start
   when it finds an older one. With it a press reaches the game up to 10 ms sooner: reports go to
   the driver as they come, without the pace that older releases needed.
+- On macOS the pad is an `sdl-compatible` one unless `--gamepad-profile` names another. Games
+  built on SDL 3 list the default of before, `game-controller-compatible`, and get no input from
+  it. SDL 2, Chrome and Apple's GameController framework read both.
 
 ## [1.4.2] - 2026-12-23
 

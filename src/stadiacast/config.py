@@ -95,7 +95,7 @@ class Config:
     # dualsense (Linux, a DualSense with an address per controller); implies StartGame for rumble
     gamepad: str = "off"
     gamepad_deadzone: bool = True  # apply XInput's stick deadzones (False: raw sticks)
-    gamepad_profile: str = "game-controller-compatible"  # OJD: game-controller-compatible | sdl-compatible | generic
+    gamepad_profile: str = "sdl-compatible"  # OJD: sdl-compatible | game-controller-compatible | generic
     ojd_path: str = ""  # OJD executable; empty finds ojd on PATH or the installed macOS app
 
     # -- display link (post-DTLS RPCs) -----------------------------------------------------

@@ -23,9 +23,9 @@ from typing import Any
 from stadiacast.errors import SetupError
 from stadiacast.gamepad import GamepadState
 
-#: What ``ojd virtual feed --as`` takes. The default is the one Apple's GameController framework,
-#: Chrome and SDL2 take input from; Steam and SDL 3 read the second.
-PROFILES = ("game-controller-compatible", "sdl-compatible", "generic")
+#: What ``ojd virtual feed --as`` takes. The first, the default, is read by SDL 2, SDL 3 (Steam's
+#: too), Chrome and Apple's GameController framework. SDL 3 lists the second and gets no input.
+PROFILES = ("sdl-compatible", "game-controller-compatible", "generic")
 DEFAULT_PROFILE = PROFILES[0]
 RELEASES_URL = "https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases"
 #: The oldest OpenJoystickDriver this output is for.

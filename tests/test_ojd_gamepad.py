@@ -18,6 +18,7 @@ from stadiacast.gamepad import Button, GamepadState
 from stadiacast.ojd_gamepad import (
     MAX_PENDING,
     OLDEST,
+    PROFILES,
     RELEASES_URL,
     TRIGGER_EDGES_QUEUED,
     OJDPad,
@@ -346,7 +347,7 @@ def test_flags_discovery_and_platform_error(tmp_path, monkeypatch):
     cfg = parse_args(["--gamepad", "ojd", "--gamepad-profile", "generic", "--ojd-path", "/some/ojd"])
     assert (cfg.gamepad, cfg.gamepad_profile, cfg.ojd_path) == ("ojd", "generic", "/some/ojd")
     assert parse_args([]).gamepad == "off"
-    assert parse_args([]).gamepad_profile == "game-controller-compatible"
+    assert parse_args([]).gamepad_profile == Config(cert="x", key="y").gamepad_profile == PROFILES[0]
     with pytest.raises(SetupError, match="not found"):
         find_ojd(str(tmp_path / "missing"))
     monkeypatch.setattr(sys, "platform", "linux")
@@ -360,6 +361,11 @@ def test_flags_discovery_and_platform_error(tmp_path, monkeypatch):
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     assert str(missing.value).endswith(RELEASES_URL) and f"]({RELEASES_URL})" in readme
     assert f"OpenJoystickDriver {'.'.join(map(str, OLDEST))} or later" in readme
+    first_cells = [line.split("|")[1].strip() for line in readme.splitlines() if line.startswith("| `")]
+    assert [cell for cell in first_cells if cell.split("`")[1] in PROFILES] == [
+        f"`{PROFILES[0]}`, the default",
+        *(f"`{profile}`" for profile in PROFILES[1:]),
+    ]
 
 
 @pytest.mark.parametrize(

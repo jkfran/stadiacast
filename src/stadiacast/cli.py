@@ -327,8 +327,8 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
         "--gamepad-profile",
         choices=PROFILES,
         default=DEFAULT_PROFILE,
-        help="ojd: what the pad says it is, and with it which programs read it (the default is for Apple's "
-        "GameController framework and browsers, sdl-compatible for Steam and most other games)",
+        help="ojd: what the pad says it is, and with it which programs read it (the default is an Xbox controller "
+        "for Steam, emulators and other games built on SDL, Chrome, and Apple's GameController framework)",
     )
     g.add_argument(
         "--ojd-path",
