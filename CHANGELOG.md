@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-12-27
+
+Two setups in which a controller never connected and nothing said why: Windows' Mobile Hotspot,
+which works now, and a controller on its factory firmware, which the log now names.
+
 ### Added
 - The log names a controller that still runs the firmware it left the factory with
   (`controller_factory_firmware`). Such a controller never connects: it goes back to setup mode
@@ -366,7 +371,8 @@ confirmed against real controllers running the last Wi-Fi firmware, `ota.282115`
   security policy, code of conduct.
 - MIT License, with a `NOTICE` for the three protobuf schemas reproduced from the firmware.
 
-[Unreleased]: https://github.com/jkfran/stadiacast/compare/v1.4.3...HEAD
+[Unreleased]: https://github.com/jkfran/stadiacast/compare/v1.4.4...HEAD
+[1.4.4]: https://github.com/jkfran/stadiacast/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/jkfran/stadiacast/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/jkfran/stadiacast/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/jkfran/stadiacast/compare/v1.4.0...v1.4.1
