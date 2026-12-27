@@ -21,10 +21,12 @@ port 53, so no root is required there.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fnmatch
 import socket
 import socketserver
 import struct
+import sys
 import threading
 import time
 from collections.abc import Sequence
@@ -181,6 +183,10 @@ class _TcpServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
+def _servers(ip: str, port: int) -> list[socketserver.BaseServer]:
+    return [_UdpServer((ip, port), _UdpHandler), _TcpServer((ip, port), _TcpHandler)]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--listen", default="0.0.0.0")
@@ -220,33 +226,43 @@ def main(argv: Sequence[str] | None = None) -> int:
         nxdomain=args.nxdomain,
         upstream_port=args.upstream_port,
     )
+    listen = f"{args.listen}:{args.port}"
     try:
-        udp = _UdpServer((args.listen, args.port), _UdpHandler)
-        tcp = _TcpServer((args.listen, args.port), _TcpHandler)
+        servers = _servers(args.listen, args.port)
     except OSError as e:
         hint = bind_hint(args.port, "DNS", e)
-        log("bind_failed", listen=f"{args.listen}:{args.port}", error=hint)
+        log("bind_failed", listen=listen, error=hint)
         log.close()
         return 1
-    udp.resolver = tcp.resolver = resolver  # type: ignore[attr-defined]
+    if sys.platform == "win32" and args.listen == "0.0.0.0":
+        # The service behind Windows' Mobile Hotspot answers DNS on every address of the PC as well, and
+        # of two such sockets the older one gets the queries.  One on the exact address comes before both.
+        with contextlib.suppress(OSError):  # not an address of this PC (yet), or another DNS server's
+            servers += _servers(redirect_ip, args.port)
+            listen += f", {redirect_ip}:{args.port}"
+    for server in servers:
+        server.resolver = resolver  # type: ignore[attr-defined]
     log(
         "start",
-        listen=f"{args.listen}:{args.port}",
+        listen=listen,
         upstream=args.upstream,
         redirect_ip=redirect_ip,
         redirect_patterns=patterns,
         log_only=args.log_only,
         nxdomain=args.nxdomain or [],
     )
-    threading.Thread(target=tcp.serve_forever, daemon=True).start()
+    first, *others = servers
+    for server in others:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        udp.serve_forever()
+        first.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        udp.server_close()
-        tcp.shutdown()
-        tcp.server_close()
+        first.server_close()
+        for server in others:
+            server.shutdown()
+            server.server_close()
         log.close()
     return 0
 

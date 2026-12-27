@@ -37,7 +37,9 @@ like any other, so the controller still makes those two requests to Google at bo
 Options, from simplest to most involved:
 
 - **Hotspot hosted by the receiver's machine** (the reference rig). The machine is the
-  controller's DNS server automatically.
+  controller's DNS server automatically. With Windows' Mobile Hotspot, start the receiver with
+  the PC's address on it, `--advertise-ip 192.168.137.1`: by itself it takes the address the PC
+  has on its other network.
 - **Your existing Wi-Fi.** Make the router's DHCP hand out the receiver's IP as the DNS
   server to the controller alone (a static lease or a per-client DNS option). Not to the whole
   LAN: the sink answers every device alike, so the others would get `*.googleapis.com` and
@@ -89,10 +91,11 @@ starts it again at the next boot). `--no-sntp` runs without the SNTP server inst
 firmware also takes the time from the receiver's HTTP `Date` header and `GetCurrentTime`
 replies ([protocol.md](protocol.md#8-time)).
 
-On Windows, when the controller sits on another subnet than the PC (a dedicated Wi-Fi network
-routed to it), Windows Defender Firewall drops the inbound traffic by default: allow UDP 53
-and 123, TCP 443 and the UDP range of the WebRTC ports (40000 and up, two per controller). A
-blocked game port shows as a steady white controller whose StartGame fails after a few seconds.
+On Windows, when the controller is on the PC's own hotspot, which counts as a public network, or
+on another subnet than the PC (a dedicated Wi-Fi network routed to it), Windows Defender
+Firewall drops the inbound traffic by default: allow UDP 53 and 123, TCP 443 and the UDP range
+of the WebRTC ports (40000 and up, two per controller). A blocked game port shows as a steady
+white controller whose StartGame fails after a few seconds.
 
 ## Certificate
 

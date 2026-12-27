@@ -55,7 +55,8 @@ stadiacast --preset live --dns-upstream 192.168.1.1   # your router: the DNS sin
 
 1. **Network.** Put the controller and the receiver on one network where the receiver's
    machine is the controller's DNS server; a hotspot hosted by that machine is the simplest
-   ([docs/setup.md](docs/setup.md#network)).
+   ([docs/setup.md](docs/setup.md#network)). For Windows' Mobile Hotspot, add
+   `--advertise-ip 192.168.137.1` to the command.
 2. **First boot only.** A controller fresh out of the box, or one that was reset, waits in
    Bluetooth setup mode for its Wi-Fi credentials:
 

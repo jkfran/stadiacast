@@ -17,6 +17,7 @@ import pytest
 from stadiacast import receiver as receiver_module
 from stadiacast.helpers import DNS_SINK, SNTP_SERVER, helper_command
 from tests.helpers import make_receiver, wait_for
+from tests.test_dns import query
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 
@@ -82,6 +83,47 @@ def test_a_helper_whose_port_is_taken_says_so_and_exits(tmp_path, name) -> None:
     assert run.returncode == 1, run.stdout + run.stderr
     assert f"bind_failed listen=127.0.0.1:{port} error=" in run.stdout and f"port {port} is taken" in run.stdout
     assert '"event": "bind_failed"' in log.read_text()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows lets two programs share a port")
+@pytest.mark.parametrize(
+    ("holds", "own_ip", "listens", "answered_by"),
+    [
+        ("0.0.0.0", "127.0.0.1", ["0.0.0.0", "127.0.0.1"], "the sink"),  # Mobile Hotspot's own DNS server
+        ("0.0.0.0", "192.0.2.1", ["0.0.0.0"], "the other"),  # a receiver somewhere else, or a hotspot that is off
+        ("127.0.0.1", "127.0.0.1", ["0.0.0.0"], "the other"),  # a DNS server that lets nobody share its address
+    ],
+)
+def test_the_dns_sink_beside_another_dns_server(tmp_path, holds, own_ip, listens, answered_by) -> None:
+    other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    shared = socket.SO_REUSEADDR if holds == "0.0.0.0" else socket.SO_EXCLUSIVEADDRUSE
+    other.setsockopt(socket.SOL_SOCKET, shared, 1)
+    other.bind((holds, 0))
+    port = other.getsockname()[1]
+    log = tmp_path / "dns.jsonl"
+    args = ["--port", str(port), "--redirect-ip", own_ip, "--log", str(log)]
+    sink = subprocess.Popen(
+        helper_command(DNS_SINK, args), stdout=subprocess.DEVNULL, env={**os.environ, "PYTHONPATH": SRC}
+    )
+    controller = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for _ in range(200):
+            if log.exists() and '"start"' in log.read_text():
+                break
+            time.sleep(0.05)
+        assert json.loads(log.read_text())["listen"] == ", ".join(f"{ip}:{port}" for ip in listens)
+        controller.sendto(query("cloudcast-pa.googleapis.com"), ("127.0.0.1", port))
+        asked, silent = (controller, other) if answered_by == "the sink" else (other, controller)
+        asked.settimeout(5)
+        asked.recvfrom(512)
+        silent.settimeout(0.3)
+        with pytest.raises(TimeoutError):
+            silent.recvfrom(512)
+    finally:
+        controller.close()
+        other.close()
+        sink.terminate()
+        sink.wait(10)
 
 
 def test_the_sntp_server_answers_a_client_and_nothing_else(tmp_path) -> None:

@@ -11,6 +11,11 @@ All notable changes to this project are documented here. The format follows
   (`controller_factory_firmware`). Such a controller never connects: it goes back to setup mode
   at every boot until it is flashed with the Wi-Fi firmware. The setup guide says how.
 
+### Fixed
+- A controller on the Mobile Hotspot of a Windows PC connects. Windows answered its DNS queries
+  before the receiver could, and sent it to Google. The receiver still needs the PC's address
+  there, `--advertise-ip 192.168.137.1`, as the README and the setup guide now say.
+
 ## [1.4.3] - 2026-12-24
 
 The macOS gamepad with the current OpenJoystickDriver: more games read it, and a press reaches
