@@ -29,7 +29,7 @@ from urllib.parse import parse_qs
 from google.protobuf import json_format
 from google.protobuf.message import DecodeError
 
-from stadiacast import SERVER_NAME, __version__
+from stadiacast import DOCS_URL, SERVER_NAME, __version__
 from stadiacast.audio import ffmpeg_path, source_from_spec
 from stadiacast.certs import ensure_certificate, resolve_clock_pin
 from stadiacast.config import CLEARCUT_HOSTS, Config
@@ -64,6 +64,9 @@ EVENTS_HEARTBEAT = 2.0
 EVENTS_MIN_GAP = 1 / 60
 
 RPC_PATH = re.compile(r"^/v1:([A-Za-z0-9_]+)$")
+#: An app of an Omaha request, and an attribute of one.
+OMAHA_APP = re.compile(r"<app\s[^>]*>")
+OMAHA_ATTRIBUTE = re.compile(r'\s(\w+)="([^"]*)"')
 
 
 def _tail(path: str, lines: int = 5) -> list[str]:
@@ -790,10 +793,22 @@ class Receiver:
         )
 
     def _omaha(self, req: HttpRequest) -> HttpResponse:
-        """Omaha update check: always "no update"."""
+        """Omaha update check: always "no update".  A controller on its factory build stops here, so
+        the log says which one it is."""
         # the search can take time quadratic in its input, on the event loop: a bounded input
         text = req.body[:OMAHA_REQUEST_BYTES].decode("utf-8", "replace")
-        apps = re.findall(r'<app\s[^>]*appid="([^"]+)"', text)[:OMAHA_APPS]
+        apps = [dict(OMAHA_ATTRIBUTE.findall(app)) for app in OMAHA_APP.findall(text)[:OMAHA_APPS]]
+        appids = [app["appid"] for app in apps if app.get("appid")]
+        # Not by the version: an updated controller still names the factory build's, for its second image.
+        factory = next((app for app in apps if app.get("fsi_build") == "true"), None)
+        if factory is not None:
+            self.log(
+                "controller_factory_firmware",
+                ip=req.peer[0] if req.peer else None,
+                version=factory.get("version"),
+                note="this controller still runs its factory firmware and never connects with it: flash it with the "
+                f"Wi-Fi firmware first, {DOCS_URL}/setup.md#factory-firmware",
+            )
         now = datetime.datetime.now(datetime.UTC)
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
         elapsed_days = (now.date() - datetime.date(2007, 1, 1)).days
@@ -804,7 +819,7 @@ class Receiver:
         ]
         body.extend(
             f'<app appid="{html.escape(appid)}" status="ok"><updatecheck status="noupdate"/><ping status="ok"/></app>'
-            for appid in apps or ["{00000000-0000-0000-0000-000000000000}"]
+            for appid in appids or ["{00000000-0000-0000-0000-000000000000}"]
         )
         body.append("</response>")
         return HttpResponse(
@@ -812,7 +827,7 @@ class Receiver:
             "".join(body).encode(),
             "text/xml; charset=utf-8",
             handler="omaha",
-            extra_log={"omaha_request": text[:2000], "appids": apps},
+            extra_log={"omaha_request": text[:2000], "appids": appids},
         )
 
     def _clearcut(self, req: HttpRequest) -> HttpResponse:

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- The log names a controller that still runs the firmware it left the factory with
+  (`controller_factory_firmware`). Such a controller never connects: it goes back to setup mode
+  at every boot until it is flashed with the Wi-Fi firmware. The setup guide says how.
+
 ## [1.4.3] - 2026-12-24
 
 The macOS gamepad with the current OpenJoystickDriver: more games read it, and a press reaches

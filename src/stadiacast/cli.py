@@ -10,7 +10,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any
 
-from stadiacast import __version__
+from stadiacast import DOCS_URL, __version__
 from stadiacast.config import AUDIO_APPLICATIONS, MIC_MODES, PRESETS, Config
 from stadiacast.errors import SetupError
 from stadiacast.game_session import GAME_FRAMINGS, GAME_KEY_MAX, HAPTICS_WATCHDOG_S
@@ -21,9 +21,6 @@ from stadiacast.rtc import WIRE_ID_DC_RPC_DISPLAY, wire_id_valid
 
 DEFAULT_CERT = "certs/fullchain.pem"
 DEFAULT_KEY = "certs/privkey.pem"
-
-
-DOCS = "https://github.com/jkfran/stadiacast/blob/main/docs"
 
 
 def _csv(value: str) -> tuple[str, ...]:
@@ -73,7 +70,7 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
         epilog=(
             "Start with --preset live for the flag set proven against the real controller; explicit flags\n"
             "override it.  The setup guide covers the network and the certificate, the protocol notes what\n"
-            f"is behind every knob:\n  {DOCS}/setup.md\n  {DOCS}/protocol.md"
+            f"is behind every knob:\n  {DOCS_URL}/setup.md\n  {DOCS_URL}/protocol.md"
         ),
     )
     ap.add_argument(

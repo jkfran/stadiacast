@@ -60,12 +60,17 @@ from stadiacast.rtc import (
     random_ice_string,
 )
 
-OMAHA_REQUEST = (
-    '<?xml version="1.0" encoding="UTF-8"?><request protocol="3.0" updater="CarawayUpdater" '
-    'updaterversion="0.1.1.0" ismachine="1"><os platform="gotham" version="1.6" arch="arm"/>'
-    '<app appid="{fake-app-id}" board="gotham" serial_num="GA00722-FAKE" track="stable-channel" '
-    'image="gotham-pvt-a" version="282115" fsi_build="282115"><updatecheck /><ping ad="-1" rd="-1"/>'
-    "</app></request>"
+#: The two entries of the Omaha update check, as an updated controller sends them: its application,
+#: and what seems to be its bootloader, which is still the one of the factory build.
+OMAHA_APPLICATION = (
+    '<app appid="{50940242-7306-4f20-80f1-dde7c638f235}" board="gotham-pvt" serial_num="GA00722-FAKE" '
+    'track="stable-channel" image="a" version="282115" fsi_build="false">'
+    '<updatecheck /><ping ad="7260" rd="7260"/></app>'
+)
+OMAHA_BOOTLOADER = (
+    '<app appid="{c72f03ca-5667-4227-b61d-f342f7bd372e}" board="gotham-pvt" serial_num="GA00722-FAKE" '
+    'track="stable-channel" image="a" version="169429" fsi_build="false" app_version="282115">'
+    '<updatecheck /><ping ad="7260" rd="7260"/></app>'
 )
 
 AUDIO_MODE_WEBRTC_OPUS = 2  # the SetAudioModeRequest mode whose route reaches the headset jack
@@ -97,6 +102,7 @@ class FakeController:
         haptics_watchdog: float = 5.0,
         device_id: str = "fake-device",
         cloud_device_id: str = "fake-cloud",
+        factory: bool = False,
     ):
         self.host = host
         self.https_port = https_port
@@ -140,6 +146,7 @@ class FakeController:
         self.session_id = secrets.token_hex(8)
         self.device_id = device_id
         self.cloud_device_id = cloud_device_id
+        self.factory = factory  # still on the build it left the factory with, which boots no further than Omaha
         self.display_token: str | None = None  # DiscoverDisplayResponse.display_token, echoed as the GMsg subscription
         self.attempt_id = secrets.token_hex(8)
         self.registration = None  # RegisterControllerResponse
@@ -813,15 +820,9 @@ class FakeController:
         out["generate_204"] = st
         st, _, body = await self.request("GET", "clients3.google.com", "/cast/chromecast/device/stadiaconfig?d=fake")
         out["stadiaconfig"] = (st, len(body))
-        st, _, body = await self.request(
-            "POST",
-            "update.googleapis.com",
-            "/service/update2",
-            OMAHA_REQUEST.encode(),
-            "text/xml",
-            [("X-Goog-Update-Updater", "CarawayUpdater-0.1.1.0")],
-        )
-        out["omaha"] = (st, body.decode("utf-8", "replace"))
+        out["omaha"] = await self.update_check()
+        if self.factory:
+            return out  # that build goes back to setup mode here
         batch = self.protos.BatchedLogRequest()
         lr = batch.log_request.add()
         lr.log_source = 485
@@ -852,6 +853,31 @@ class FakeController:
         out["firmware_version_check"] = (st, fvr.requires_update)
         out["register_controller"] = await self.register()
         return out
+
+    async def update_check(self) -> tuple[int, str]:
+        """The Omaha update check: one request for the application and the bootloader, or, from a
+        controller on its factory build, one for each.  Returns the last answer."""
+        if self.factory:
+            checks = [
+                app.replace("282115", "169429").replace('fsi_build="false"', 'fsi_build="true"')
+                for app in (OMAHA_BOOTLOADER, OMAHA_APPLICATION)
+            ]
+        else:
+            checks = [OMAHA_APPLICATION + OMAHA_BOOTLOADER]
+        for apps in checks:
+            st, _, body = await self.request(
+                "POST",
+                "update.googleapis.com",
+                "/service/update2",
+                (
+                    "<?xml version='1.0' encoding='UTF-8'?><gupdate protocol=\"3.0\" "
+                    'xmlns="http://www.google.com/update2/request" testsource="" updater="CarawayUpdater" '
+                    f'updater_version="0.1.1.0">{apps}</gupdate>'
+                ).encode(),
+                "text/xml",
+                [("X-Goog-Update-Updater", "CarawayUpdater-0.1.1.0")],
+            )
+        return st, body.decode("utf-8", "replace")
 
     async def register(self, *, resume: bool = False) -> tuple[int, dict]:
         """``v1:RegisterController``: the HTTP status and the response as a dict.

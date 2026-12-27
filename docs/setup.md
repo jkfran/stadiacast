@@ -251,6 +251,7 @@ Events worth knowing when something does not work:
 |---|---|
 | `tls_alert` with `UNKNOWN_CA` | the controller rejected the certificate: not a GTS chain |
 | no `tcp_accept` at all | the controller is not resolving names through the receiver (check `dns.jsonl`) |
+| `controller_factory_firmware` | the controller still runs its [factory firmware](#factory-firmware) (`version`) and never connects with it |
 | `gmsg_unattributed` | a `/gmsg` poll from a controller that never registered with this receiver process (it will register on its next boot) |
 | `http_request` to `/log/batch` then silence | the Clearcut power-off; make sure the `live` preset (`clearcut_block=tls`) is active |
 | `display_rpc_unanswered` | the controller never answered `GetControllerStateRequest`; see protocol.md on the ResolveDiscovery trigger |
@@ -324,3 +325,13 @@ On macOS, Bluetooth addresses are CoreBluetooth UUIDs that can change between ru
 `list-services` and `windows` dump the GATT table and the device's JSON windows for debugging;
 [protocol.md](protocol.md#11-wi-fi-provisioning-over-bluetooth-le-ble_provisionerpy) describes
 the setup service.
+
+### Factory firmware
+
+A controller that was never updated can still run the firmware it left the factory with, which
+never connects. It joins the Wi-Fi, shows white for a few seconds and goes back to blinking
+orange, at every boot, and the log has a `controller_factory_firmware` record. No setting of the
+receiver brings it further: flash the controller with the Wi-Fi firmware, with the community
+tools that also bring one back from Bluetooth mode. A tool that only offers the way back from
+Bluetooth mode needs the controller switched to that mode first. If the controller does not join
+the network by itself afterwards, provision it again.

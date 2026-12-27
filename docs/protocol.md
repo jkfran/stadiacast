@@ -31,6 +31,17 @@ RPC failure. Its HTTPS requests are serialized through one client. In order:
 
 The `v1:` requests carry `controller-device-id` and `controller-cloud-device-id` headers.
 
+The update check names the controller's two images, each an `<app>` with its own version. On an
+updated controller `{50940242-7306-4f20-80f1-dde7c638f235}` is the firmware (`version="282115"`),
+and `{c72f03ca-5667-4227-b61d-f342f7bd372e}`, probably the bootloader, still has the version of
+the factory build (`version="169429"`, with `app_version="282115"`); both carry
+`fsi_build="false"`. A controller that runs its factory build sends one request for each image,
+both with `version="169429"` and `fsi_build="true"`, and stops there: no Clearcut upload, no
+`FirmwareVersionCheck`, no `RegisterController`, and about ten seconds after the wake it is back
+in Bluetooth setup mode. Users who met it found no answer that brings it further; flashed with the
+Wi-Fi firmware, the same controller connects. The receiver goes by `fsi_build` when it names such
+a controller in the log (`controller_factory_firmware`).
+
 The receiver answers a request only when its host resolves to the receiver. Its DNS sink
 redirects `*.googleapis.com` and, by default, `time.google.com` (`--dns-redirect`), and forwards
 every other name to the real resolver: with the default settings the first two rows are fetched

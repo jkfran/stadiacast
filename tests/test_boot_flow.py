@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 
 import pytest
 
@@ -12,6 +13,34 @@ from stadiacast.protos import Protos
 from stadiacast.rtc import WIRE_ID_DC_RPC_DISPLAY, pack_wire_message
 from tests.fake_controller import FakeController
 from tests.helpers import connect_firmware_flow, fake, http_records, make_receiver, no_log, single, wait_for
+
+
+def test_a_controller_on_its_factory_firmware_is_named_in_the_log(tmp_path):
+    async def run():
+        rx = make_receiver(tmp_path)
+        await rx.start()
+        updated = FakeController("127.0.0.1", rx.http.https_port, rx.protos, log=no_log)
+        factory = FakeController("127.0.0.1", rx.http.https_port, rx.protos, log=no_log, factory=True)
+        try:
+            await updated.update_check()
+            (check,) = http_records(rx, "omaha")
+            assert 'version="169429"' in check["omaha_request"]  # its second image has the factory's version
+            assert rx.log.counts.get("controller_factory_firmware", 0) == 0
+
+            boot = await factory.boot()
+            assert boot["omaha"][0] == 200 and "register_controller" not in boot
+            named = [r for r in rx.log.records if r["event"] == "controller_factory_firmware"]
+            assert [(r["ip"], r["version"]) for r in named] == [("127.0.0.1", "169429")] * 2  # one per update check
+            assert not rx.controllers
+        finally:
+            updated.close()
+            factory.close()
+            await rx.stop()
+        assert named[0]["note"].endswith("/docs/setup.md#factory-firmware")
+        guide = Path(__file__).resolve().parents[1] / "docs" / "setup.md"
+        assert "\n### Factory firmware\n" in guide.read_text(encoding="utf-8")
+
+    asyncio.run(run())
 
 
 def test_firmware_flow_offer_in_discover_display_answer_via_gmsg(tmp_path):

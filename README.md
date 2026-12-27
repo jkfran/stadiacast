@@ -115,8 +115,9 @@ stadiacast --preset live --dns-upstream 192.168.1.1   # your router: the DNS sin
 ## Requirements
 
 - A Stadia Controller running its Wi-Fi firmware (tested with `ota.282115`). A controller
-  switched to Bluetooth mode can be flashed back with community tools; Stadiacast itself never
-  flashes anything.
+  switched to Bluetooth mode can be flashed back with community tools, and one that was never
+  updated may need the same ([factory firmware](docs/setup.md#factory-firmware)); Stadiacast
+  itself never flashes anything.
 - A Windows, macOS or Linux computer on the controller's network, acting as its DNS server.
   The reference rig is a macOS Internet Sharing hotspot. On Linux, binding ports 53, 80, 123
   and 443 needs root or `CAP_NET_BIND_SERVICE`; on Windows the firewall may have to let the
