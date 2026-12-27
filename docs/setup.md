@@ -335,6 +335,10 @@ A controller that was never updated can still run the firmware it left the facto
 never connects. It joins the Wi-Fi, shows white for a few seconds and goes back to blinking
 orange, at every boot, and the log has a `controller_factory_firmware` record. No setting of the
 receiver brings it further: flash the controller with the Wi-Fi firmware, with the community
-tools that also bring one back from Bluetooth mode. A tool that only offers the way back from
-Bluetooth mode needs the controller switched to that mode first. If the controller does not join
-the network by itself afterwards, provision it again.
+tools that also bring one back from Bluetooth mode. If it does not join the network by itself
+afterwards, provision it again.
+
+A tool may turn down a controller that is in Wi-Fi mode already.
+[Issue 17](https://github.com/jkfran/stadiacast/issues/17) describes a way past that. Switching
+the controller to Bluetooth mode first is another, but one user found the sticks less accurate
+after it.
